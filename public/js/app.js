@@ -2115,7 +2115,7 @@ async function sendChat(){
     if(T&&T.id===tid){delete T.CHAT[uid];del("trips/"+tid+"/chat/"+uid);}
     const t2=$("#ch-in"); if(t2&&!t2.value)t2.value=text;
     if(pend.length&&CHATT.tid===tid&&!CHATT.items.length){CHATT.items=pend.map(a=>Object.assign({},a,{url:a.file.type.startsWith("image/")?URL.createObjectURL(a.file):""}));renderAtt();}
-    say(Backend.aiErr(e&&e.code)||(e&&(e.code==="image_rejected"||e.code==="images_unavailable")?"La IA no pudo ver alguna de las fotos. Quítenla o prueben con otra.":e&&e.code==="prompt_too_large"?"Los documentos son demasiado largos. Prueben con menos archivos o solo las páginas importantes.":e&&e.code==="rate_limited"?"Demasiadas consultas seguidas. Esperen un momento y vuelvan a enviar.":e&&(e.code==="not_granted"||e.code==="sampling_disabled")?"La app no tiene permiso para consultar a la IA. Vuelvan a enviar y acepten el permiso.":"No se pudo hacer el cambio. Vuelvan a enviar."));
+    say(Backend.aiErr(e&&e.code)||(e&&(e.code==="image_rejected"||e.code==="images_unavailable")?"La IA no pudo ver alguna de las fotos. Quítenla o prueben con otra.":e&&e.code==="prompt_too_large"?"Los documentos son demasiado largos. Prueben con menos archivos o solo las páginas importantes.":e&&e.code==="rate_limited"?"Demasiadas consultas seguidas. Esperen un momento y vuelvan a enviar.":e&&(e.code==="not_granted"||e.code==="sampling_disabled")?"La app no tiene permiso para consultar a la IA. Vuelvan a enviar y acepten el permiso.":"No se pudo hacer el cambio. Vuelvan a enviar."+Backend.aiErrDetail()));
   }finally{
     CHBUSY=false; const ab=$("#ch-attbtn"); if(ab)ab.disabled=false;
     if(T&&T.id===tid){buildDays();rebuildExtras();updateCountsCache();renderTabs();renderCur(false);renderChatMsgs();}
@@ -2431,7 +2431,7 @@ async function sendAsk(){
     if(text.trim()){const aid="q"+Date.now().toString(36)+Math.random().toString(36).slice(2,5);T.ASK[aid]={role:"ai",text:text.slice(0,8000),at:Date.now()};put("trips/"+tid+"/preguntas/"+aid,T.ASK[aid]);}
     else if(failed){delete T.ASK[uid];del("trips/"+tid+"/preguntas/"+uid);const t2=$("#ak-in");if(t2&&!t2.value)t2.value=q;}
     renderAskMsgs();
-    if(failed)say(Backend.aiErr(failed)||(failed==="rate_limited"?"Demasiadas consultas seguidas. Esperen un momento y vuelvan a preguntar.":failed==="not_granted"||failed==="sampling_disabled"?"La app no tiene permiso para consultar a la IA. Vuelvan a preguntar y acepten el permiso.":failed==="prompt_too_large"?"El viaje tiene demasiados datos para esta pregunta. Prueben borrar la conversación y preguntar de nuevo.":"No se pudo responder. Vuelvan a preguntar."));
+    if(failed)say(Backend.aiErr(failed)||(failed==="rate_limited"?"Demasiadas consultas seguidas. Esperen un momento y vuelvan a preguntar.":failed==="not_granted"||failed==="sampling_disabled"?"La app no tiene permiso para consultar a la IA. Vuelvan a preguntar y acepten el permiso.":failed==="prompt_too_large"?"El viaje tiene demasiados datos para esta pregunta. Prueben borrar la conversación y preguntar de nuevo.":"No se pudo responder. Vuelvan a preguntar."+Backend.aiErrDetail()));
   }
 }
 

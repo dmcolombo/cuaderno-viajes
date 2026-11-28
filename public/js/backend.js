@@ -191,7 +191,7 @@ function fileURL(id){
 }
 
 /* ---------------- IA (Gemini a través de /api/ai) ---------------- */
-let LAST_LIMIT = null, LAST_LEFT = null;
+let LAST_LIMIT = null, LAST_LEFT = null, LAST_AI_ERR = "";
 // el cupo se renueva a la medianoche del Pacífico (como el de Gemini): hora local de ese momento
 function resetTime(){
   const now = new Date(), la = new Date(now.toLocaleString("en-US", {timeZone:"America/Los_Angeles"}));
@@ -227,13 +227,25 @@ async function aiFetch(body, signal){
   const tok = data && data.session && data.session.access_token;
   if(!tok) throw err("not_granted");
   let res;
-  try{
-    res = await fetch(CFG.aiUrl || "/api/ai", {method:"POST", headers:{"content-type":"application/json", apikey: CFG.supabaseKey, authorization:"Bearer "+tok}, body:JSON.stringify(body), signal});
-  }catch(e){ if(e && e.name === "AbortError") throw err("cancelled"); throw err("upstream_error"); }
+  // un reintento si el servidor o la red fallan antes de empezar a responder
+  for(let i = 0; i < 2; i++){
+    try{
+      res = await fetch(CFG.aiUrl || "/api/ai", {method:"POST", headers:{"content-type":"application/json", apikey: CFG.supabaseKey, authorization:"Bearer "+tok}, body:JSON.stringify(body), signal});
+    }catch(e){
+      if(e && e.name === "AbortError") throw err("cancelled");
+      LAST_AI_ERR = "sin conexión con la IA"; console.warn("IA:", e);
+      if(i) throw err("upstream_error"); await new Promise(r => setTimeout(r, 1500)); continue;
+    }
+    if(res.ok || i || ![500, 502, 503, 504, 546].includes(res.status)) break;
+    console.warn("IA: HTTP", res.status, await res.clone().text().catch(()=>""));
+    await new Promise(r => setTimeout(r, 1500));
+  }
   const hl = res.headers.get("x-ai-limit"), hr = res.headers.get("x-ai-left");
   if(hl) LAST_LIMIT = +hl; if(hr != null && hr !== "") LAST_LEFT = +hr;
   if(!res.ok){
     let j = {}; try{ j = await res.json(); }catch(e){}
+    LAST_AI_ERR = "error " + res.status + (j.code ? " " + j.code : "") + (j.message ? ": " + String(j.message).slice(0, 160) : "");
+    console.warn("IA:", LAST_AI_ERR);
     if(j.limit) LAST_LIMIT = j.limit;
     if(j.code === "daily_limit") LAST_LEFT = 0; else if(typeof j.left === "number") LAST_LEFT = j.left;
     showQuota();
@@ -667,7 +679,7 @@ async function start(){
 }
 
 window.Backend = {
-  start, fileURL, dailyMsg, aiErr, loadQuota, showQuota, tileLayer, tiles: CFG.tiles !== false,
+  start, fileURL, dailyMsg, aiErr, aiErrDetail: () => LAST_AI_ERR ? " (" + LAST_AI_ERR + ")" : "", loadQuota, showQuota, tileLayer, tiles: CFG.tiles !== false,
   role: id => ROLES[id] || null,
   renderShare: renderShareSheet, leave,
   sb
