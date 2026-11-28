@@ -371,6 +371,64 @@ function tileLayer(P, k, W, H){
   return g + '</g>';
 }
 
+/* ---------------- importar viajes de un archivo (copia de la versión de Claude) ----------------
+   Formato: {"format":"cuaderno-viajes/1","docs":{"trips/<id>":{…},"trips/<id>/<col>/<doc>":{…}},
+             "assets":{"<idViejo>":{"type":"image/jpeg","data":"<base64>"}}}
+   "__ME__" en by/doneBy/who se reemplaza por la persona que importa. */
+async function importBundle(B, onProg){
+  if(!B || B.format !== "cuaderno-viajes/1" || !B.docs) throw new Error("El archivo no es una copia del Cuaderno.");
+  const say = t => { try{ onProg && onProg(t); }catch(e){} };
+  let txt = JSON.stringify(B.docs).replace(/__ME__/g, ME.id);
+  const docs = JSON.parse(txt);
+  const trips = Object.keys(docs).filter(p => /^trips\/[a-z0-9]+$/.test(p)).map(p => p.split("/")[1]);
+  const done = [];
+  for(const t0 of trips){
+    let t = t0;
+    const root = docs["trips/"+t0];
+    say("Copiando «"+(root.destination||t0)+"»…");
+    let r = await sb.from("docs").insert({path:"trips/"+t, data:root});
+    if(r.error){ t = "t" + Date.now().toString(36) + Math.random().toString(36).slice(2,5); r = await sb.from("docs").insert({path:"trips/"+t, data:root}); }
+    if(r.error) throw new Error("No se pudo crear «"+(root.destination||t0)+"»: "+r.error.message);
+    const rows = [];
+    for(const p of Object.keys(docs)){
+      const seg = p.split("/");
+      if(seg[1] !== t0 || seg.length !== 4) continue;
+      const d = docs[p];
+      if(seg[2] === "fotos" && d.asset && B.assets && B.assets[d.asset]){
+        const a = B.assets[d.asset];
+        const bin = Uint8Array.from(atob(a.data), c => c.charCodeAt(0));
+        try{ const up = await ASSETS.upload(new Blob([bin], {type:a.type||"image/jpeg"}), {type:a.type||"image/jpeg", trip:t}); d.asset = up.id; }
+        catch(e){ continue; }
+        say("Copiando fotos de «"+(root.destination||t0)+"»…");
+      } else if(seg[2] === "fotos" && d.asset) continue;
+      rows.push({path:"trips/"+t+"/"+seg[2]+"/"+seg[3], data:d});
+    }
+    for(let i = 0; i < rows.length; i += 200){
+      const {error} = await sb.from("docs").upsert(rows.slice(i, i+200), {onConflict:"path"});
+      if(error) throw new Error("Falló al copiar «"+(root.destination||t0)+"»: "+error.message);
+    }
+    ROLES[t] = "owner"; done.push(root.destination || t);
+  }
+  return done;
+}
+function importUI(){
+  const head = qs("#home .homeact"); if(!head || qs("#imp-file")) return;
+  const lab = document.createElement("label");
+  lab.className = "btn bigbtn"; lab.style.position = "relative"; lab.style.overflow = "hidden"; lab.style.cursor = "pointer";
+  lab.innerHTML = 'Importar copia<input type="file" id="imp-file" accept=".json,application/json" style="position:absolute;inset:0;opacity:0;cursor:pointer">';
+  head.appendChild(lab);
+  qs("#imp-file").onchange = async e => {
+    const f = e.target.files && e.target.files[0]; if(!f) return;
+    try{
+      const B = JSON.parse(await f.text());
+      const names = await importBundle(B, t => toastMsg(t));
+      toastMsg("Listo: " + names.join(", ") + ". Recargando…");
+      setTimeout(() => location.reload(), 1200);
+    }catch(x){ toastMsg(x.message || "No se pudo importar el archivo."); }
+    e.target.value = "";
+  };
+}
+
 /* ---------------- avisos ---------------- */
 function toastMsg(t){ try{ toast(t); }catch(e){ alert(t); } }
 
@@ -440,7 +498,7 @@ async function onSession(session){
   NAMES[ME.id] = ME.name;
   await refreshRoles();
   DB.live();
-  accountBar();
+  accountBar(); importUI();
   // envolver la apertura de un viaje para cargar sus personas y permisos
   const _open = openTrip;
   openTrip = function(id){ const fresh = !T || T.id !== id; _open(id); if(fresh) afterOpen(id); };
@@ -464,7 +522,7 @@ async function start(){
 window.Backend = {
   start, fileURL, dailyMsg, tileLayer, tiles: CFG.tiles !== false,
   role: id => ROLES[id] || null,
-  renderShare: renderShareSheet, leave,
+  renderShare: renderShareSheet, leave, importBundle,
   sb
 };
 })();
