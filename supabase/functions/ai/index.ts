@@ -40,9 +40,11 @@ async function onRequestPost({ request, env }) {
   if (typeof left !== "number" || left < 0) return json(429, { code: "daily_limit", limit: lim });
 
   const contents = [{ role: "user", parts: [{ text: prompt }, ...images.map(i => ({ inline_data: { mime_type: i.mime, data: i.data } }))] }];
-  const mk = search => ({
+  // Gemini 2.5 «piensa» antes de responder y eso tarda varios segundos: para charlar no piensa, para cambios piensa poco
+  const think = m => /2\.5-flash/.test(m) ? { thinkingConfig: { thinkingBudget: body.json ? 1024 : 0 } } : {};
+  const mk = (m, search) => ({
     contents,
-    generationConfig: Object.assign({ temperature: 0.7, maxOutputTokens: 32768 }, body.json && !search ? { responseMimeType: "application/json" } : {}),
+    generationConfig: Object.assign({ temperature: 0.7, maxOutputTokens: 32768 }, think(m), body.json && !search ? { responseMimeType: "application/json" } : {}),
     ...(search ? { tools: [{ google_search: {} }] } : {})
   });
   const models = [env.GEMINI_MODEL || "gemini-flash-latest", env.GEMINI_FALLBACK || "gemini-flash-lite-latest"];
@@ -56,7 +58,7 @@ async function onRequestPost({ request, env }) {
   for (const [m, search] of plan) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(m) + ":" + (body.stream ? "streamGenerateContent?alt=sse" : "generateContent");
-      res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body: JSON.stringify(mk(search)) });
+      res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body: JSON.stringify(mk(m, search)) });
       if (res.ok) break;
       lastStatus = res.status; lastText = (await res.text()).slice(0, 400); res = null;
       if (lastStatus === 503 || lastStatus === 500) { await new Promise(r => setTimeout(r, 1500)); continue; }
