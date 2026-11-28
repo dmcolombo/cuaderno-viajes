@@ -150,17 +150,17 @@ function renderNew(){
   '<div class="stp"><span>Chicos</span><button type="button" data-k="kids" data-d="-1" aria-label="Menos chicos">−</button><b id="nt-kids"></b><button type="button" data-k="kids" data-d="1" aria-label="Más chicos">+</button></div></div>'+
   '<div class="fld" id="nt-agesbox" hidden><label for="nt-ages">Edades de los chicos</label><input id="nt-ages" type="text" placeholder="Ej.: 10 y 6"></div></fieldset>'+
   '<div class="fld"><label for="nt-lod">Dónde se alojan <span class="opt">opcional</span></label><input id="nt-lod" type="text" autocomplete="off" placeholder="Nombre del hotel o dirección"><p class="hint">Ayuda mucho: el recorrido de cada día se arma pensando en salir y volver de ahí.</p></div>'+
-  '<details class="more"><summary>Más detalles <span class="opt">opcional</span></summary><div class="morebody">'+
+  notesField("nt","")+'<details class="more"><summary>Más detalles <span class="opt">opcional</span></summary><div class="morebody">'+
   '<div class="fld two"><div><label for="nt-arr">Llegan el primer día a las</label><input id="nt-arr" type="time"></div><div><label for="nt-dep">Se van el último día a las</label><input id="nt-dep" type="time"></div></div>'+
   '<fieldset class="fld"><legend>Ritmo</legend><div class="chips" id="nt-pace"><button type="button" class="chip" data-v="tranquilo">Tranquilo</button><button type="button" class="chip" data-v="normal">Normal</button><button type="button" class="chip" data-v="intenso">Intenso</button></div></fieldset>'+
   '<fieldset class="fld"><legend>Presupuesto para comer</legend><div class="chips" id="nt-budget"><button type="button" class="chip" data-v="economico">Económico</button><button type="button" class="chip" data-v="medio">Medio</button><button type="button" class="chip" data-v="alto">Alto</button></div></fieldset>'+
   '<fieldset class="fld"><legend>Les interesa</legend><div class="chips" id="nt-ints">'+INTS.map(i=>'<button type="button" class="chip" data-v="'+esc(i)+'" aria-pressed="false">'+esc(i)+'</button>').join("")+'</div></fieldset>'+
-  '<div class="fld"><label for="nt-notes">Algo más que convenga saber</label><textarea id="nt-notes" rows="3" placeholder="Ej.: no comemos cerdo; queremos un día de playa; ya conocemos el centro"></textarea></div>'+
+  ''+
   '</div></details>'+
   '<p class="formerr" id="nt-err" aria-live="polite"></p>'+
   '<button type="submit" class="btn primary bigbtn" id="nt-go">Armar el itinerario</button>'+
   '<p class="hint" id="nt-noai" hidden>Para armar el itinerario la app consulta a la IA, que ahora no está disponible. Prueben de nuevo en un rato.</p></form>';
-  $("#nt-back").onclick=()=>go("");
+  $("#nt-back").onclick=()=>{stopDict();go("");};
   const sd=$("#nt-start"), ed=$("#nt-end");
   sd.onchange=()=>{if(sd.value){ed.min=sd.value;if(!ed.value||ed.value<sd.value)ed.value=addDays(sd.value,3);}updNew();};
   ed.onchange=updNew;
@@ -169,8 +169,9 @@ function renderNew(){
   $("#nt-pace").onclick=e=>{const b=e.target.closest(".chip");if(b){NT.pace=b.dataset.v;updNew();}};
   $("#nt-budget").onclick=e=>{const b=e.target.closest(".chip");if(b){NT.budget=b.dataset.v;updNew();}};
   $("#nt-ints").onclick=e=>{const b=e.target.closest(".chip");if(!b)return;const v=b.dataset.v;NT.ints.has(v)?NT.ints.delete(v):NT.ints.add(v);updNew();};
-  $("#ntform").onsubmit=e=>{e.preventDefault();createTrip();};
+  $("#ntform").onsubmit=e=>{e.preventDefault();stopDict();createTrip();};
   $("#nt-mic").onclick=()=>startDict(ntVoiceTarget());
+  wireNotesMic("nt");
   $("#nt-vfill").onclick=voiceFill;
   $("#ntform").addEventListener("input",e=>{if(e.target.classList)e.target.classList.remove("aifill");});
   $("#ntform").addEventListener("click",e=>{const c=e.target.closest&&e.target.closest(".chips,.steps");if(c)c.classList.remove("aifill");});
@@ -187,6 +188,7 @@ function updNew(){
   else h.textContent="";
   $("#nt-noai").hidden=!!(SAMPLER||MCP);
   const mic=$("#nt-mic"); if(mic){mic.hidden=!DICT;$("#nt-vhint").textContent=voiceHint();}
+  updNotesMic("nt");
 }
 async function createTrip(){
   const err=$("#nt-err"); err.textContent="";
@@ -202,7 +204,7 @@ async function createTrip(){
   const meta={destination:dest,start:s,end:e,createdAt:Date.now(),status:"queued",progress:"Enviando el pedido…",
     who:{type:NT.who,adults:NT.who==="solo"?1:NT.adults,kids:NT.who==="solo"?0:NT.kids,ages:$("#nt-ages").value.trim()},
     lodgingText:$("#nt-lod").value.trim(),
-    prefs:{arrive:$("#nt-arr").value||"",depart:$("#nt-dep").value||"",pace:NT.pace,budget:NT.budget,ints:[...NT.ints],notes:$("#nt-notes").value.trim().slice(0,600)},
+    prefs:{arrive:$("#nt-arr").value||"",depart:$("#nt-dep").value||"",pace:NT.pace,budget:NT.budget,ints:[...NT.ints],notes:$("#nt-notes").value.trim().slice(0,NOTES_MAX)},
     dayList};
   $("#nt-go").disabled=true;
   const ok=await put("trips/"+id,meta);
@@ -1826,12 +1828,13 @@ function renderEdit(id){
   '<p class="edsec">Gustos</p><fieldset class="fld"><legend>Ritmo</legend><div class="chips" id="ed-pace"><button type="button" class="chip" data-v="tranquilo">Tranquilo</button><button type="button" class="chip" data-v="normal">Normal</button><button type="button" class="chip" data-v="intenso">Intenso</button></div></fieldset>'+
   '<fieldset class="fld"><legend>Presupuesto para comer</legend><div class="chips" id="ed-budget"><button type="button" class="chip" data-v="economico">Económico</button><button type="button" class="chip" data-v="medio">Medio</button><button type="button" class="chip" data-v="alto">Alto</button></div></fieldset>'+
   '<fieldset class="fld"><legend>Les interesa</legend><div class="chips" id="ed-ints">'+INTS.map(i=>'<button type="button" class="chip" data-v="'+esc(i)+'">'+esc(i)+'</button>').join("")+'</div></fieldset>'+
-  '<div class="fld"><label for="ed-notes">Algo más que convenga saber</label><textarea id="ed-notes" rows="3" placeholder="Ej.: no comemos cerdo; queremos un día de playa; ya conocemos el centro">'+esc(p.notes||"")+'</textarea></div>'+
+  ''+notesField("ed",p.notes||"")+''+
   '<p class="formerr" id="ed-err" aria-live="polite"></p>'+
   (busy?'<p class="edwarn">Ahora mismo la IA está trabajando en este viaje. Esperen a que termine para guardar cambios.</p>':'')+
   '<div class="edact"><button type="submit" class="btn primary bigbtn" id="ed-go"'+(busy?' disabled':'')+'>'+(MCP?'Guardar y adaptar el itinerario':'Guardar los cambios')+'</button><button type="button" class="btn bigbtn" id="ed-cancel">Cancelar</button></div>'+
   '<p class="hint">Si cambian las fechas, la IA arma los días nuevos. Para cambiar días ya armados, usen «Pedir cambios» dentro del viaje.</p></form>';
-  $("#ed-back").onclick=$("#ed-cancel").onclick=()=>go(id);
+  $("#ed-back").onclick=$("#ed-cancel").onclick=()=>{stopDict();go(id);};
+  wireNotesMic("ed");
   const sd=$("#ed-start"), ed=$("#ed-end");
   sd.onchange=()=>{if(sd.value){ed.min=sd.value;if(!ed.value||ed.value<sd.value)ed.value=sd.value;}updEdit();}; ed.onchange=updEdit;
   $("#ed-who").onclick=e=>{const b=e.target.closest(".chip");if(!b)return;ED.who=b.dataset.v;if(ED.who==="solo"){ED.adults=1;ED.kids=0;}else if(ED.who==="pareja"){ED.adults=2;ED.kids=0;}else if(ED.who==="familia"&&!ED.kids){ED.kids=1;ED.adults=Math.max(ED.adults,2);}else if(ED.who==="amigos"&&ED.adults<3){ED.adults=3;}updEdit();};
@@ -1839,11 +1842,12 @@ function renderEdit(id){
   $("#ed-pace").onclick=e=>{const b=e.target.closest(".chip");if(b){ED.pace=b.dataset.v;updEdit();}};
   $("#ed-budget").onclick=e=>{const b=e.target.closest(".chip");if(b){ED.budget=b.dataset.v;updEdit();}};
   $("#ed-ints").onclick=e=>{const b=e.target.closest(".chip");if(!b)return;const v=b.dataset.v;ED.ints.has(v)?ED.ints.delete(v):ED.ints.add(v);updEdit();};
-  $("#edform").onsubmit=e=>{e.preventDefault();saveEdit();};
+  $("#edform").onsubmit=e=>{e.preventDefault();stopDict();saveEdit();};
   updEdit();
 }
 function updEdit(){
   if(!ED)return; const m=TRIPS[ED.id]; if(!m)return;
+  updNotesMic("ed");
   const pr=(id,v)=>document.querySelectorAll("#"+id+" .chip").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.v===v)));
   pr("ed-who",ED.who); pr("ed-pace",ED.pace); pr("ed-budget",ED.budget);
   document.querySelectorAll("#ed-ints .chip").forEach(b=>b.setAttribute("aria-pressed",String(ED.ints.has(b.dataset.v))));
@@ -1863,7 +1867,7 @@ async function saveEdit(){
   if(nDays(s,e)>21){err.textContent="El viaje tiene más de 21 días. Divídanlo en dos viajes.";return;}
   const who={type:ED.who,adults:ED.who==="solo"?1:ED.adults,kids:ED.who==="solo"?0:ED.kids,ages:ED.kids?$("#ed-ages").value.trim().slice(0,60):""};
   const lod=$("#ed-lod").value.trim().slice(0,200);
-  const op=m.prefs||{}, prefs={arrive:$("#ed-arr").value||"",depart:$("#ed-dep").value||"",pace:ED.pace,budget:ED.budget,ints:[...ED.ints],notes:$("#ed-notes").value.trim().slice(0,600)};
+  const op=m.prefs||{}, prefs={arrive:$("#ed-arr").value||"",depart:$("#ed-dep").value||"",pace:ED.pace,budget:ED.budget,ints:[...ED.ints],notes:$("#ed-notes").value.trim().slice(0,NOTES_MAX)};
   const ow=m.who||{}, ch=[];
   if(s!==m.start||e!==m.end) ch.push("Fechas: del "+dayLong(s)+" al "+dayLong(e)+" de "+dOf(e).getUTCFullYear()+" (antes: del "+dayLong(m.start)+" al "+dayLong(m.end)+")");
   if(ow.type!==who.type||(+ow.adults||0)!==who.adults||(+ow.kids||0)!==who.kids||(ow.ages||"")!==who.ages) ch.push("Viajan: "+whoDesc(who)+" (antes: "+whoDesc(ow)+")");
@@ -1931,6 +1935,21 @@ function startDict(t){
 }
 function stopDict(){if(DICT&&DICT.active())DICT.stop().catch(()=>{});}
 
+/* ================= GUSTOS Y PEDIDOS: escribir o dictar ================= */
+const NOTES_MAX=1500;
+function notesField(px,val){
+  return '<div class="fld notesfld"><label for="'+px+'-notes">Cómo es el viaje y qué necesitan</label>'+
+  '<p class="hint" id="'+px+'-nhint"></p>'+
+  '<div class="chcomp"><textarea id="'+px+'-notes" rows="4" maxlength="'+NOTES_MAX+'" placeholder="Ej.: es un viaje tranquilo de aniversario; no comemos cerdo; queremos un día de playa; ya conocemos el centro; nada de colas largas">'+esc(val)+'</textarea>'+
+  '<button type="button" class="micbtn small" id="'+px+'-nmic" aria-label="Grabar con la voz"'+(DICT?'':' hidden')+'>'+IC_MIC+'</button></div>'+
+  '<p class="vpart" id="'+px+'-npart" aria-live="polite"></p><p class="vmsg" id="'+px+'-nmsg" aria-live="polite"></p></div>';
+}
+function notesHint(){return DICT?"Escríbanlo o toquen el micrófono y cuéntenlo con la voz: qué tipo de viaje es, qué les gusta, qué quieren evitar y cualquier cosa que necesiten."
+  :"Escríbanlo o díctenlo con el micrófono del teclado: qué tipo de viaje es, qué les gusta, qué quieren evitar y cualquier cosa que necesiten.";}
+function notesTarget(px){return {ta:$("#"+px+"-notes"),part:$("#"+px+"-npart"),btn:$("#"+px+"-nmic"),msg:t=>{const el=$("#"+px+"-nmsg");if(el)el.textContent=t;},done:()=>{const ta=$("#"+px+"-notes");if(ta&&ta.value.length>NOTES_MAX)ta.value=ta.value.slice(0,NOTES_MAX);}};}
+function wireNotesMic(px){const b=$("#"+px+"-nmic");if(b)b.onclick=()=>{const det=b.closest("details");if(det)det.open=true;startDict(notesTarget(px));};updNotesMic(px);}
+function updNotesMic(px){const b=$("#"+px+"-nmic"),h=$("#"+px+"-nhint");if(b)b.hidden=!DICT;if(h)h.textContent=notesHint();}
+
 /* ================= NUEVO VIAJE: rellenar con una nota de voz ================= */
 function voiceHint(){return DICT?"Toquen el micrófono y cuenten el viaje: a dónde van, cuándo, con quién, dónde se alojan y qué les gusta. Al terminar, la app completa el formulario y después pueden cambiar lo que quieran."
   :"Toquen el cuadro y usen el micrófono del teclado para dictar: a dónde van, cuándo, con quién, dónde se alojan y qué les gusta. Después toquen «Completar el formulario» y cambien lo que quieran.";}
@@ -1981,7 +2000,7 @@ function applyVoice(r){
   if(["economico","medio","alto"].includes(r.presupuesto)){NT.budget=r.presupuesto;mark("#nt-budget");n++;more=true;}
   const ints=(Array.isArray(r.intereses)?r.intereses:[]).map(String).filter(i=>INTS.includes(i));
   if(ints.length){ints.forEach(i=>NT.ints.add(i));mark("#nt-ints");n++;more=true;}
-  if(r.notas){const el=$("#nt-notes"),v=String(r.notas).trim().slice(0,600);if(v&&el.value.indexOf(v)<0){el.value=(el.value.trim()?el.value.trim()+"\n":"")+v;el.classList.add("aifill");n++;more=true;}}
+  if(r.notas){const el=$("#nt-notes"),v=String(r.notas).trim().slice(0,NOTES_MAX);if(v&&el.value.indexOf(v)<0){el.value=(el.value.trim()?el.value.trim()+"\n":"")+v;el.classList.add("aifill");n++;more=true;}}
   if(more){const d=document.querySelector("#ntform details.more");if(d)d.open=true;}
   updNew();
   const miss=[]; if(!$("#nt-dest").value.trim())miss.push("el destino"); if(!$("#nt-start").value||!$("#nt-end").value)miss.push("las fechas");
@@ -2850,7 +2869,7 @@ function boot(){
   if(window.claude&&window.claude.use){
     window.claude.use("sample").then(s=>{SAMPLER=s;if(s&&s.limits)s.limits().then(l=>{SLIM=l;}).catch(()=>{});if(VIEW==="new")updNew();if(VIEW==="trip"){renderTripHead();render(false);}}).catch(()=>{});
     window.claude.use("downloads").then(d=>{DOWNLOADS=d;}).catch(()=>{});
-    window.claude.use("dictation").then(d=>{setupDict(d);if(VIEW==="new")updNew();}).catch(()=>{});
+    window.claude.use("dictation").then(d=>{setupDict(d);if(VIEW==="new")updNew();updNotesMic("ed");}).catch(()=>{});
     window.claude.use("assets").then(a=>{ASSETS=a;$("#homeup").hidden=!a;if(VIEW==="trip"&&T){renderTripHead();renderCur(false);}}).catch(()=>{});
     window.claude.use("mcp").then(x=>{MCP=x;if(VIEW==="new")updNew();if(VIEW==="trip")renderTripHead();}).catch(()=>{});
     // con la IA: se espera la base compartida; si no responde, se guarda en este dispositivo
