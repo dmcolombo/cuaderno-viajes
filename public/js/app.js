@@ -437,7 +437,7 @@ function renderTripHead(){
     '<div class="eyebrow">'+(CFG?'Viaje compartido · ':'')+esc(rangeTxt(m.start,m.end))+' · '+n+(n===1?' día':' días')+(whoTxt(m)?' · '+esc(whoTxt(m)):'')+(m.lodging&&m.lodging.name?' · base en '+esc(m.lodging.name):'')+'</div>'+
     '<h1>'+esc(m.destination)+'</h1>'+(m.summary?'<p>'+esc(m.summary)+'</p>':'')+
     '<div class="moremenu" id="tr-menu" hidden>'+(MCP&&m.status==="ready"&&!m.reviewing&&!m.adjusting?'<button type="button" class="btn" id="tr-review">Revisar todo con internet</button><span class="hint">Comprueba lo que todavía no está verificado: sitios agregados, cierres y tramos.</span>':'')+(Backend.role(T.id)==="owner"?'<button type="button" class="btn danger" id="tr-del">Eliminar este viaje</button><span class="hint">Se borra el itinerario y todo lo marcado, para todos.</span>':'<button type="button" class="btn" id="tr-leave">Salir de este viaje</button><span class="hint">Deja de aparecer en su lista. Quien lo compartió puede volver a invitarlos.</span>')+'</div>';
-  if(CANWRITE===false) h+='<div class="genbox"><span>Pueden ver este viaje, pero no cambiarlo.</span><span class="hint">Para marcar, anotar o agregar lugares, pídanle a quien lo compartió que les dé permiso para usarlo.</span></div>';
+  if(CANWRITE===false&&!window.PUBTRIP) h+='<div class="genbox"><span>Pueden ver este viaje, pero no cambiarlo.</span><span class="hint">Para marcar, anotar o agregar lugares, pídanle a quien lo compartió que les dé permiso para usarlo.</span></div>';
   const research=m.status==="queued"||m.status==="researching";
   if(research) h+='<div class="genbox" role="status"><span class="spin" aria-hidden="true"></span><span>'+esc(m.progress||"Investigando en internet…")+'</span><span class="hint">La IA busca y comprueba en internet cada lugar: que exista, que siga abierto y su horario para esas fechas. Tarda entre 10 y 30 minutos. Pueden cerrar la app: cuando termine les llega un aviso y los días van apareciendo acá.</span></div>';
   else if(g) h+='<div class="genbox" role="status"><span class="spin" aria-hidden="true"></span><span>'+esc(g.msg)+'</span><span class="hint">Lo arma la IA, sin consultar internet. Tarda uno o dos minutos: dejen la app abierta.</span></div>';
@@ -2811,6 +2811,7 @@ async function checkRes(force){
 function go(h){ if(location.hash.slice(1)===h){route();return;} try{location.hash=h;}catch(e){} if(location.hash.slice(1)!==h)route(); }
 function route(){
   const h=(location.hash||"").slice(1);
+  if(window.PUBTRIP&&h!==window.PUBTRIP){history.replaceState(null,"",location.pathname+location.search+"#"+window.PUBTRIP);return route();}
   if(CFG&&CFG.sharedTrip){
     const id=CFG.sharedTrip;
     if(h!==id&&h!==id+"/editar"){

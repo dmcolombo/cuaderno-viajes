@@ -666,6 +666,12 @@ button.check:disabled{opacity:.5;cursor:default}
 .authform input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .authform .bigbtn{margin-top:6px;align-self:stretch}
 .authalt{display:flex;flex-direction:column;align-items:flex-start;gap:2px;margin-top:8px}
+.robar{position:sticky;top:0;z-index:30;display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:space-between;align-items:center;padding:8px 16px;background:var(--ink);color:var(--bg);font-family:var(--display);font-size:13.5px}
+.robar a{color:var(--bg);font-weight:700;text-decoration:underline}
+body.ro #tr-share,body.ro #tr-up,body.ro #tr-edit,body.ro #tr-more,body.ro #tr-menu,body.ro #tr-back,body.ro #chatfab,body.ro #askfab,body.ro #newbtn,body.ro #homeup,body.ro #acct,
+body.ro .grip,body.ro .addbtn,body.ro .addhere,body.ro .phadd,body.ro #addopen,body.ro #addform,body.ro .tkadd,body.ro #tk-new,body.ro .tked,body.ro .lbdel,body.ro .mv,body.ro .rm,body.ro .rp,body.ro .btn.up,body.ro .btn.down,body.ro .mover,body.ro .del,body.ro .swipe-act,body.ro #sync,body.ro #tr-resume,body.ro #tr-adjust,body.ro #undo{display:none!important}
+body.ro .rate:not(:has([aria-pressed=true])),body.ro .notebox:has(.note-ta:placeholder-shown),body.ro .rate .face[aria-pressed=false]{display:none!important}
+body.ro .check,body.ro .rate,body.ro .note-ta,body.ro #trip input,body.ro #trip select{pointer-events:none}
 .acct{display:flex;justify-content:flex-end;align-items:center;gap:12px;font-family:var(--display);font-size:14px;color:var(--muted)}
 .people select{font-family:var(--display);font-size:14px;padding:5px 6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 </style>

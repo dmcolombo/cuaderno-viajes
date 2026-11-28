@@ -13,6 +13,8 @@ const CFG = window.CUADERNO_CONFIG || {};
 // capturar antes de que supabase limpie la URL
 const RECOVERY = /type=recovery/.test(location.hash);
 const LINKERR = /error_code=([a-z_]+)/.exec(location.hash);
+// enlace público de solo lectura: ?ver=<clave>
+const PUBTOK = (/[?&]ver=([a-f0-9]{32,64})\b/.exec(location.search) || [])[1] || "";
 const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 let ME = null;            // {id,email,name}
 const ROLES = {};         // tripId -> owner | editor | viewer
@@ -87,6 +89,7 @@ const DB = (() => {
   }
   const dbErr = e => (e && (e.code === "42501" || /row-level security|permission/i.test(e.message||""))) ? err("permission_denied") : err("unavailable", {message:e&&e.message});
   async function write(p, d){
+    if(PUBTOK) throw err("permission_denied");
     const prev = cache.has(p) ? cache.get(p) : undefined;
     cache.set(p, clone(d)); notify(p);
     const {error} = await sb.from("docs").upsert({path:p, data:d}, {onConflict:"path"});
@@ -108,6 +111,7 @@ const DB = (() => {
     set: async d => write(p, JSON.parse(JSON.stringify(d))),
     update: async d => { if(!cache.has(p)) await docRef(p).get(); if(!cache.has(p)) throw err("invalid_argument"); return write(p, Object.assign({}, cache.get(p), JSON.parse(JSON.stringify(d)))); },
     delete: async () => {
+      if(PUBTOK) throw err("permission_denied");
       const prev = cache.get(p); const had = cache.has(p);
       cache.delete(p); notify(p);
       const {error} = await sb.from("docs").delete().eq("path", p);
@@ -122,7 +126,37 @@ const DB = (() => {
     get: async () => { await ensure(c); return snapCol(c); },
     onSnapshot: (cb, onErr) => { const s={p:c,doc:false,cb}; subs.add(s); ensure(c).then(()=>cb(snapCol(c)), e=>onErr&&onErr(e)); return ()=>subs.delete(s); }
   });
-  return {doc:docRef, collection:colRef, live, cache, local:false};
+  /* modo enlace público: todo llega por public_trip(clave) */
+  const PUBSKIP = /^trips\/[a-z0-9]+\/(chat|preguntas)\//;
+  let pubAt = null, pubTrip = "", pubBusy = null, pubAgain = false;
+  async function pubSync(full){
+    if(pubBusy){ pubAgain = true; return pubBusy; }
+    pubBusy = (async () => {
+      const {data, error} = await sb.rpc("public_trip", {tok: PUBTOK, since: full ? null : pubAt});
+      if(error) throw err("unavailable", {message: error.message});
+      if(!data) throw err("not_found");
+      pubTrip = data.trip;
+      (data.people || []).forEach(x => { if(x.id) NAMES[x.id] = x.name || ""; });
+      const seen = new Set();
+      (data.docs || []).forEach(x => { seen.add(x.path); if(JSON.stringify(cache.get(x.path)) !== JSON.stringify(x.data)){ cache.set(x.path, x.data); notify(x.path); } });
+      if(full) [...cache.keys()].filter(k => !seen.has(k)).forEach(k => { cache.delete(k); notify(k); });
+      pubAt = data.at || pubAt;
+      const mine = [...cache.keys()].filter(k => tripOf(k) === pubTrip && !PUBSKIP.test(k)).length;
+      if(!full && mine !== data.n){ pubBusy = null; return pubSync(true); }
+      return data;
+    })();
+    try{ return await pubBusy; } finally { pubBusy = null; if(pubAgain){ pubAgain = false; setTimeout(() => pubSync(false).catch(()=>{}), 300); } }
+  }
+  async function pubStart(){
+    const d = await pubSync(true);
+    homeLoad = Promise.resolve(); tripLoad.set(pubTrip, Promise.resolve());
+    let t = 0; const soon = () => { clearTimeout(t); t = setTimeout(() => pubSync(false).catch(()=>{}), 250); };
+    sb.channel("pub-" + PUBTOK).on("broadcast", {event: "doc"}, soon).subscribe();
+    setInterval(() => { if(!document.hidden) pubSync(false).catch(()=>{}); }, 20000);
+    document.addEventListener("visibilitychange", () => { if(!document.hidden) soon(); });
+    return d;
+  }
+  return {doc:docRef, collection:colRef, live, cache, local:false, pubStart};
 })();
 
 async function refreshRoles(){
@@ -253,7 +287,7 @@ const DOWNLOADS = {
 const USER = {
   id: async () => ME && ME.id,
   isOwner: async () => !!(typeof T !== "undefined" && T && ROLES[T.id] === "owner"),
-  can: async () => !(typeof T !== "undefined" && T && ROLES[T.id] === "viewer"),
+  can: async () => !PUBTOK && !(typeof T !== "undefined" && T && ROLES[T.id] === "viewer"),
   profiles: async ids => {
     const {data} = await sb.from("profiles").select("id,name,email").in("id", ids);
     const o = {}; (data||[]).forEach(p => { o[p.id] = {name: p.name || (p.email||"").split("@")[0]}; }); return o;
@@ -268,9 +302,9 @@ window.claude = {
     switch(name){
       case "db": return DB;
       case "user": return USER;
-      case "assets": return ASSETS;
-      case "sample": if(CFG.ai === false) throw err("capability_disabled"); return SAMPLER;
-      case "dictation": { const d = makeDict(); if(!d) throw err("capability_disabled"); return d; }
+      case "assets": if(PUBTOK) throw err("capability_disabled"); return ASSETS;
+      case "sample": if(CFG.ai === false || PUBTOK) throw err("capability_disabled"); return SAMPLER;
+      case "dictation": { if(PUBTOK) throw err("capability_disabled"); const d = makeDict(); if(!d) throw err("capability_disabled"); return d; }
       case "downloads": return DOWNLOADS;
       default: throw err("capability_disabled");
     }
@@ -285,6 +319,7 @@ async function loadPeople(t){
 }
 let PEOPLE_ROWS = [];
 function afterOpen(id){
+  if(PUBTOK){ window.CANWRITE = false; try{ CANWRITE = false; ISOWNER = false; }catch(e){} return; }
   const role = ROLES[id];
   window.CANWRITE = role === "viewer" ? false : true; ISOWNER = role === "owner";
   try{ CANWRITE = role === "viewer" ? false : true; }catch(e){}
@@ -301,6 +336,8 @@ function afterOpen(id){
 
 /* ---------------- hoja «Compartir» ---------------- */
 const ROLE_TXT = {owner:"Dueño", editor:"Puede editar", viewer:"Solo lectura"};
+const PUBLINK = {};   // viaje -> clave del enlace público (null si no hay)
+function pubURL(tok){ return location.origin + location.pathname + "?ver=" + tok; }
 function tripLink(id){ return location.origin + location.pathname + "#" + id; }
 function renderShareSheet(){
   const box = qs("#sharesheet"); if(box.hidden || !T) return;
@@ -321,7 +358,28 @@ function renderShareSheet(){
       '<div class="irow"><select id="sh-r" style="font-family:var(--display);font-size:15px;padding:7px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)"><option value="editor">Puede editar</option><option value="viewer">Solo lectura</option></select><button type="submit" class="btn primary">Invitar</button></div><p class="hint" id="sh-msg" aria-live="polite"></p></form>';
   }
   h += '<div class="exopt"><h3>Enlace del viaje</h3><p>Mándenlo por WhatsApp o por mail. Solo lo pueden abrir las personas invitadas: las demás ven un aviso para pedir acceso.</p><div class="irow"><button type="button" class="btn primary" id="sh-link">'+(navigator.share?'Compartir enlace':'Copiar enlace')+'</button></div></div>';
+  if(owner){
+    const pl = PUBLINK[T.id];
+    h += '<div class="exopt"><h3>Enlace público</h3>';
+    if(pl === undefined) h += '<p class="hint">Cargando…</p>';
+    else if(!pl) h += '<p>Cualquiera con este enlace ve el viaje completo sin crear cuenta, con los cambios al momento. No puede cambiar nada. Las charlas con la IA no se ven.</p><div class="irow"><button type="button" class="btn primary" id="pl-on">Crear enlace público</button></div>';
+    else h += '<p>Está activo: cualquiera con el enlace ve el viaje sin cuenta y sin poder cambiar nada.</p><input type="text" readonly id="pl-url" value="'+escH(pubURL(pl))+'" style="font-family:var(--display);font-size:13px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);width:100%;box-sizing:border-box"><div class="irow"><button type="button" class="btn primary" id="pl-share">'+(navigator.share?'Compartir enlace':'Copiar enlace')+'</button><button type="button" class="btn ghost" id="pl-off">Desactivar</button><button type="button" class="btn ghost" id="pl-new">Cambiar por uno nuevo</button></div><p class="hint">Si lo desactivan o lo cambian, el enlace viejo deja de funcionar enseguida.</p>';
+    h += '<p class="hint" id="pl-msg" aria-live="polite"></p></div>';
+  }
   box.innerHTML = h + '</div>';
+  if(owner){
+    const tid = T.id;
+    if(PUBLINK[tid] === undefined) sb.rpc("public_link", {t: tid}).then(({data, error}) => { PUBLINK[tid] = error ? null : (data || null); if(T && T.id === tid) renderShareSheet(); });
+    const setL = async on => { const {data, error} = await sb.rpc("public_link", {t: tid, on}); if(error){ const m = qs("#pl-msg"); if(m) m.textContent = "No se pudo cambiar el enlace. Prueben de nuevo."; return false; } PUBLINK[tid] = data || null; renderShareSheet(); return true; };
+    const b1 = qs("#pl-on"); if(b1) b1.onclick = () => { b1.disabled = true; setL(true); };
+    const b2 = qs("#pl-off"); if(b2) b2.onclick = () => { if(!b2.dataset.arm){ b2.dataset.arm = "1"; b2.textContent = "Tocar otra vez para desactivar"; return; } setL(false); };
+    const b3 = qs("#pl-new"); if(b3) b3.onclick = async () => { if(!b3.dataset.arm){ b3.dataset.arm = "1"; b3.textContent = "Tocar otra vez: el viejo deja de andar"; return; } if(await setL(false)) await setL(true); };
+    const b4 = qs("#pl-share"); if(b4) b4.onclick = async () => {
+      const url = pubURL(PUBLINK[tid]);
+      if(navigator.share){ try{ await navigator.share({title:(m.destination||"Viaje")+" · Cuaderno de viajes", url}); }catch(e){} return; }
+      try{ await navigator.clipboard.writeText(url); toastMsg("Enlace copiado."); }catch(e){ const i = qs("#pl-url"); if(i){ i.select(); } }
+    };
+  }
   qs("#sh-close").onclick = closeShare; box.onclick = e => { if(e.target === box) closeShare(); };
   qs("#sh-link").onclick = async () => {
     const url = tripLink(T.id);
@@ -455,11 +513,36 @@ async function onSession(session){
   READY();
   boot();
 }
+async function startPublic(){
+  document.body.classList.add("ro");
+  const home = location.origin + location.pathname;
+  let d;
+  try{ d = await DB.pubStart(); }
+  catch(e){
+    let box = qs("#auth"); if(!box){ box = document.createElement("div"); box.id = "auth"; document.body.appendChild(box); }
+    box.hidden = false;
+    box.innerHTML = e && e.code === "not_found"
+      ? '<div class="authbox"><div class="eyebrow">Cuaderno de viajes</div><h1>Este enlace ya no funciona</h1><p>Quien compartió el viaje desactivó el enlace o lo cambió por uno nuevo. Pídanle el enlace actual.</p><a class="btn primary bigbtn" href="'+escH(home)+'">Ir al Cuaderno</a></div>'
+      : '<div class="authbox"><div class="eyebrow">Cuaderno de viajes</div><h1>No se pudo abrir el viaje</h1><p>Revisen la conexión y vuelvan a intentarlo.</p><button type="button" class="btn primary bigbtn" onclick="location.reload()">Reintentar</button></div>';
+    return;
+  }
+  window.PUBTRIP = d.trip;
+  ROLES[d.trip] = "viewer";
+  const bar = document.createElement("div"); bar.className = "robar";
+  bar.innerHTML = '<span><b>Solo lectura</b> · Lo ven tal como está, con los cambios al momento.</span><a href="'+escH(home)+'">Crear mi cuaderno</a>';
+  document.body.insertBefore(bar, document.body.firstChild);
+  if((location.hash || "").slice(1) !== d.trip) history.replaceState(null, "", location.pathname + location.search + "#" + d.trip);
+  const _open = openTrip;
+  openTrip = function(id){ const fresh = !T || T.id !== id; _open(id); if(fresh) afterOpen(id); };
+  READY();
+  boot();
+}
 async function start(){
   if(!CFG.supabaseUrl || /TU-PROYECTO/.test(CFG.supabaseUrl)){
     document.body.insertAdjacentHTML("afterbegin", '<div class="authbox" style="margin:40px auto"><h1>Falta configurar</h1><p>Completen <code>js/config.js</code> con la URL y la clave pública de Supabase.</p></div>');
     return;
   }
+  if(PUBTOK) return startPublic();
   sb.auth.onAuthStateChange((ev, session) => {
     if(ev === "PASSWORD_RECOVERY" || (RECOVERY && session)){ showAuth("newpass"); return; }
     if(session) onSession(session);
