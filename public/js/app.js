@@ -841,7 +841,7 @@ function draw(){
 function scaleBar(k,W,H,span){
   const nice=[50,100,200,500,1000,2000,5000,10000,20000,50000,100000,200000,500000,1000000];const m=nice.find(v=>v*k>=60)||1000000;const bl=m*k;
   return '<g><rect x="10" y="'+(H-26)+'" width="'+(bl+64).toFixed(1)+'" height="18" rx="4" fill="var(--card)" opacity=".85"/><line x1="16" x2="'+(16+bl).toFixed(1)+'" y1="'+(H-13)+'" y2="'+(H-13)+'" stroke="var(--ink)" stroke-width="2"/><text x="'+(22+bl).toFixed(1)+'" y="'+(H-13)+'" dy="3.5" fill="var(--ink)" font-size="11">'+(m>=1000?(m/1000)+" km":m+" m")+'</text></g>'+
-    '<text x="'+(W-10)+'" y="'+(H-10)+'" fill="var(--muted)" font-size="10" text-anchor="end" stroke="var(--land)" stroke-width="3" paint-order="stroke">'+(Backend.tiles?'© OpenStreetMap · © CARTO':'N ↑ · esquema · '+lvName(span))+'</text>';
+    '<text x="'+(W-10)+'" y="'+(H-10)+'" fill="var(--muted)" font-size="10" text-anchor="end" stroke="var(--land)" stroke-width="3" paint-order="stroke">'+(Backend.tiles?'© OpenStreetMap':'N ↑ · esquema · '+lvName(span))+'</text>';
 }
 function pick(k){sel=k;mark();const el=$("#stop-"+k);if(el){el.open=true;el.scrollIntoView({behavior:RM?"auto":"smooth",block:"start"});}req();}
 function goHotel(){const h=hotel();if(!h||!view)return;view.touched=true;view.cx=mx(h.lng);view.cy=my(h.lat);view.k=clampK(Math.max(view.k,0.8));req();}

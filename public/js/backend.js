@@ -342,14 +342,13 @@ function renderShareSheet(){
 }
 async function leave(t){ const {error} = await sb.rpc("remove_member", {t, u:ME.id}); if(error) throw error; delete ROLES[t]; }
 
-/* ---------------- mapa con teselas de OpenStreetMap (CARTO) ---------------- */
+/* ---------------- mapa con teselas de OpenStreetMap ---------------- */
 function darkMode(){ const a = document.documentElement.getAttribute("data-theme"); return a ? a === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; }
 function tileLayer(P, k, W, H){
   // P(lat,lng) es lineal: obtengo su inversa con dos puntos
   const a = P(0, 0), b = P(1, 1), sx = b[0]-a[0], sy = b[1]-a[1];
   const lngAt = x => (x - a[0]) / sx, latAt = y => (y - a[1]) / sy;
   const latC = latAt(H/2), mpp = 1 / k;  // metros por píxel
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   let z = Math.round(Math.log2(156543.03 * Math.cos(latC * Math.PI/180) / mpp));
   z = Math.max(2, Math.min(19, z));
   const n = 2 ** z;
@@ -359,14 +358,13 @@ function tileLayer(P, k, W, H){
   const latOf = y => Math.atan(Math.sinh(Math.PI * (1 - 2*y/n))) * 180/Math.PI;
   const x0 = Math.floor(tx(lngAt(0))), x1 = Math.floor(tx(lngAt(W))), y0 = Math.floor(ty(latAt(0))), y1 = Math.floor(ty(latAt(H)));
   if((x1-x0+1)*(y1-y0+1) > 80) return '<rect width="'+W+'" height="'+H+'" fill="var(--land)"/>';
-  const style = darkMode() ? "dark_all" : "rastertiles/voyager";
-  const sub = "abcd", r2 = dpr > 1 ? "@2x" : "";
-  let g = '<rect width="'+W+'" height="'+H+'" fill="var(--land)"/><g>';
+  // OpenStreetMap (sin clave). En modo oscuro se invierten los colores del mapa.
+  let g = '<rect width="'+W+'" height="'+H+'" fill="var(--land)"/><g'+(darkMode()?' style="filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6)"':' style="filter:saturate(.75)"')+'>';
   for(let x = x0; x <= x1; x++) for(let y = y0; y <= y1; y++){
     if(y < 0 || y >= n) continue;
     const xx = ((x % n) + n) % n;
     const p0 = P(latOf(y), lonOf(x)), p1 = P(latOf(y+1), lonOf(x+1));
-    const url = "https://"+sub[(x+y)&3]+".basemaps.cartocdn.com/"+style+"/"+z+"/"+xx+"/"+y+r2+".png";
+    const url = "https://tile.openstreetmap.org/"+z+"/"+xx+"/"+y+".png";
     g += '<image href="'+url+'" x="'+(p0[0]-0.3).toFixed(1)+'" y="'+(p0[1]-0.3).toFixed(1)+'" width="'+(p1[0]-p0[0]+0.6).toFixed(1)+'" height="'+(p1[1]-p0[1]+0.6).toFixed(1)+'" preserveAspectRatio="none"/>';
   }
   return g + '</g>';

@@ -9,7 +9,7 @@ Todo funciona con planes gratuitos:
 | Web | Cloudflare Pages | Sirve `public/` y la función `functions/api/ai.js` |
 | Cuentas y datos | Supabase | Login, base de datos con permisos por viaje, fotos (Storage) |
 | IA | Google Gemini (plan gratis) | Itinerarios, «Preguntar», «Pedir cambios», tareas |
-| Mapas | OpenStreetMap · CARTO | Teselas del mapa |
+| Mapas | OpenStreetMap | Teselas del mapa |
 
 ## Puesta en marcha
 
