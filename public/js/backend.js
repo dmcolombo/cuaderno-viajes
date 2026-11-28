@@ -15,7 +15,19 @@ const RECOVERY = /type=recovery/.test(location.hash);
 const LINKERR = /error_code=([a-z_]+)/.exec(location.hash);
 // enlace público de solo lectura: ?ver=<clave>
 const PUBTOK = (/[?&]ver=([a-f0-9]{32,64})\b/.exec(location.search) || [])[1] || "";
-const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+// Registro de por qué se cierra la sesión: se guardan las respuestas fallidas de /auth/v1/token (últimas 10)
+const AUTHLOG = "cv-authlog";
+function authLog(entry){ try{ const a = JSON.parse(localStorage.getItem(AUTHLOG) || "[]"); a.push(Object.assign({t:new Date().toISOString(), vis:document.visibilityState, on:navigator.onLine}, entry)); localStorage.setItem(AUTHLOG, JSON.stringify(a.slice(-10))); }catch(e){} }
+function lastAuthFail(){ try{ const a = JSON.parse(localStorage.getItem(AUTHLOG) || "[]"); return a[a.length - 1] || null; }catch(e){ return null; } }
+const authFetch = async (url, opt) => {
+  const isTok = /\/auth\/v1\/token\?grant_type=refresh_token/.test(String(url));
+  try{
+    const r = await fetch(url, opt);
+    if(isTok && !r.ok){ let code = ""; try{ const j = await r.clone().json(); code = j.error_code || j.code || j.error || j.msg || ""; }catch(e){} authLog({st:r.status, code:String(code)}); }
+    return r;
+  }catch(e){ if(isTok) authLog({st:0, code:"red: " + (e && e.message || e)}); throw e; }
+};
+const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}, global:{fetch:authFetch}});
 let ME = null;            // {id,email,name}
 const ROLES = {};         // tripId -> owner | editor | viewer
 const qs = s => document.querySelector(s);
@@ -590,7 +602,7 @@ function accountBar(){
   d.innerHTML = '<span>'+escH(ME.name || ME.email)+'</span><button type="button" class="back" id="acct-pass">Cambiar contraseña</button><button type="button" class="back" id="acct-out">Salir</button>';
   head.insertBefore(d, head.firstChild);
   qs("#acct-pass").onclick = () => showAuth("change");
-  qs("#acct-out").onclick = async () => { LOGGING_OUT = true; await sb.auth.signOut(); location.hash = ""; location.reload(); };
+  qs("#acct-out").onclick = async () => { LOGGING_OUT = true; try{ localStorage.removeItem("cv-hadsession"); }catch(e){} await sb.auth.signOut(); location.hash = ""; location.reload(); };
 }
 
 /* ---------------- arranque ---------------- */
@@ -599,6 +611,7 @@ async function onSession(session){
   if(started || !session) return; started = true;
   const u = session.user;
   ME = {id:u.id, email:u.email, name:(u.user_metadata && u.user_metadata.name) || ""};
+  try{ localStorage.setItem("cv-lastmail", u.email || ""); localStorage.setItem("cv-hadsession", "1"); }catch(e){}
   hideAuth();
   try{ await sb.rpc("claim_invites"); }catch(e){}
   const {data:pr} = await sb.from("profiles").select("name").eq("id", u.id).maybeSingle();
@@ -638,6 +651,12 @@ async function startPublic(){
   boot();
 }
 let LOGGING_OUT = false;
+// Después de un cierre inesperado: se completa el email y se muestra el motivo técnico (para diagnosticar)
+function logoutNote(){
+  const e = qs("#au-err"), f = lastAuthFail();
+  if(e) e.textContent = "Se cerró la sesión. Vuelvan a entrar: sus viajes siguen guardados." + (f ? " (motivo: " + (f.code || f.st) + ", " + new Date(f.t).toLocaleString("es") + ")" : "");
+  try{ const m = localStorage.getItem("cv-lastmail"), i = qs("#au-mail"); if(m && i && !i.value) i.value = m; if(m && qs("#au-pass")) qs("#au-pass").focus(); }catch(x){}
+}
 function hasStoredSession(){ try{ return Object.keys(localStorage).some(k => /^sb-.+-auth-token$/.test(k) && localStorage.getItem(k)); }catch(e){ return false; } }
 function showReconnect(){
   let box = qs("#auth"); if(!box){ box = document.createElement("div"); box.id = "auth"; document.body.appendChild(box); }
@@ -651,7 +670,7 @@ async function start(){
   if(PUBTOK) return startPublic();
   sb.auth.onAuthStateChange((ev, session) => {
     if(ev === "PASSWORD_RECOVERY" || (RECOVERY && session)){ showAuth("newpass"); return; }
-    if(ev === "SIGNED_OUT" && started && !LOGGING_OUT){ showAuth("login"); const e = qs("#au-err"); if(e) e.textContent = "Se cerró la sesión. Vuelvan a entrar: sus viajes siguen guardados."; return; }
+    if(ev === "SIGNED_OUT" && started && !LOGGING_OUT){ showAuth("login"); logoutNote(); return; }
     if(ev === "SIGNED_IN" && session && started && qs("#auth") && !qs("#auth").hidden && qs("#au-form") && !qs("#au-pass2")){ location.reload(); return; }
     if(session) onSession(session);
   });
@@ -675,6 +694,8 @@ async function start(){
   if(data.session) onSession(data.session);
   else {
     showAuth("login");
+    let had = false; try{ had = localStorage.getItem("cv-hadsession") === "1"; }catch(e){}
+    if(had && !LINKERR) logoutNote();
     if(LINKERR){ const e = qs("#au-err"); if(e) e.textContent = /expired/.test(LINKERR[1]) ? "El enlace del email venció o ya se usó. Pidan uno nuevo desde «Olvidé mi contraseña»." : "El enlace del email no es válido. Pidan uno nuevo."; history.replaceState(null, "", location.pathname); }
   }
 }
