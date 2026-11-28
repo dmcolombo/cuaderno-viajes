@@ -29,3 +29,11 @@ Variables opcionales en Cloudflare: `GEMINI_MODEL` (por defecto `gemini-flash-la
 - `public/js/config.js` y `shared/config.js`: URL y clave pública de Supabase.
 - `functions/api/ai.js`: proxy a Gemini con límite diario por usuario.
 - `supabase/schema.sql`: tablas, permisos (RLS) y funciones para compartir.
+
+## Emails de invitación (opcional, Brevo gratis)
+
+Para que «Compartir» mande solo el email a quien todavía no tiene cuenta:
+1. Crear una cuenta gratis en brevo.com y verificar un remitente (Senders, domains & dedicated IPs → Senders → Add a sender).
+2. Crear una clave en SMTP & API → API keys.
+3. En Cloudflare → Pages → el proyecto → Settings → Variables and secrets, agregar `BREVO_API_KEY` (secreta) e `INVITE_FROM` (el email remitente verificado). Opcional: `INVITE_DAILY` (máximo por persona y día, 20 por defecto).
+4. Volver a desplegar. Sin estas variables, el botón abre el correo de quien comparte con el mensaje listo.

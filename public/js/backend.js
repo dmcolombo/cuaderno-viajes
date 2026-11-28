@@ -382,11 +382,29 @@ function inviteText(mail){
   };
 }
 function inviteButtons(mail, small){
+  if(small) return '<button type="button" class="btn ghost sh-resend" data-e="'+escH(mail)+'">Reenviar email</button>';
   return '<button type="button" class="btn'+(small?' ghost':' primary')+' sh-inv" data-e="'+escH(mail)+'">'+(small?'Reenviar email':'Enviar email de invitación')+'</button>'+
     (small ? '' : '<button type="button" class="btn ghost sh-invcopy" data-e="'+escH(mail)+'">Copiar invitación</button>');
 }
+async function sendInvite(mail){
+  try{
+    const {data} = await sb.auth.getSession(); const tok = data && data.session && data.session.access_token;
+    const res = await fetch("/api/invite", {method:"POST", headers:{"content-type":"application/json", authorization:"Bearer "+tok}, body:JSON.stringify({trip:T.id, email:mail})});
+    const j = await res.json().catch(() => ({}));
+    return res.ok ? {ok:true} : {ok:false, code:j.code || "error"};
+  }catch(e){ return {ok:false, code:"network"}; }
+}
+function mailtoInvite(mail){ const x = inviteText(mail); location.href = "mailto:" + encodeURIComponent(mail) + "?subject=" + encodeURIComponent(x.subject) + "&body=" + encodeURIComponent(x.body); }
 function wireInvite(root){
   if(!root) return;
+  root.querySelectorAll(".sh-resend").forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = "Mandando…";
+    const res = await sendInvite(b.dataset.e);
+    if(res.ok){ b.textContent = "Email enviado"; return; }
+    b.disabled = false; b.textContent = "Reenviar email";
+    toastMsg(res.code === "limite" ? "Llegaron al máximo de emails por hoy: se abre su correo para mandarla." : "No se pudo mandar el email automático: se abre su correo para mandarla.");
+    mailtoInvite(b.dataset.e);
+  });
   root.querySelectorAll(".sh-inv").forEach(b => b.onclick = () => { const x = inviteText(b.dataset.e); location.href = "mailto:" + encodeURIComponent(b.dataset.e) + "?subject=" + encodeURIComponent(x.subject) + "&body=" + encodeURIComponent(x.body); });
   root.querySelectorAll(".sh-invcopy").forEach(b => b.onclick = async () => {
     const x = inviteText(b.dataset.e), t = x.subject + "\n\n" + x.body;
@@ -452,8 +470,13 @@ function renderShareSheet(){
     PEOPLE_ROWS = await loadPeople(T.id); renderShareSheet();
     const m2 = qs("#sh-msg"); if(!m2) return;
     if(data === "added"){ m2.innerHTML = "<b>Ya tiene cuenta</b>: el viaje ya aparece en su lista."; return; }
-    m2.innerHTML = "<b>Todavía no tiene cuenta.</b> Quedó invitada: cuando se registre con <b>"+escH(mail)+"</b>, el viaje aparece en su lista. Mándenle la invitación por email:";
-    m2.insertAdjacentHTML("afterend", '<div class="irow" id="sh-invnow">'+inviteButtons(mail)+'</div>');
+    const base = "<b>Todavía no tiene cuenta.</b> Quedó invitada: cuando se registre con <b>"+escH(mail)+"</b>, el viaje aparece en su lista. ";
+    m2.innerHTML = base + "Mandando el email de invitación…";
+    const res = await sendInvite(mail);
+    const m3 = qs("#sh-msg"); if(!m3) return;
+    if(res.ok){ m3.innerHTML = base + "Le mandamos un email de invitación."; return; }
+    m3.innerHTML = base + (res.code === "limite" ? "Llegaron al máximo de emails de invitación por hoy: mándenla desde su correo:" : "No se pudo mandar el email automático: mándenla desde su correo:");
+    m3.insertAdjacentHTML("afterend", '<div class="irow" id="sh-invnow">'+inviteButtons(mail)+'</div>');
     wireInvite(qs("#sh-invnow"));
   };
   box.querySelectorAll(".sh-role").forEach(s => s.onchange = async () => { const {error} = await sb.rpc("set_member_role", {t:T.id, u:s.dataset.u, r:s.value}); if(error) toastMsg("No se pudo cambiar el permiso."); PEOPLE_ROWS = await loadPeople(T.id); renderShareSheet(); });

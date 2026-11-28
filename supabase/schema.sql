@@ -333,6 +333,34 @@ drop trigger if exists docs_public_notify on public.docs;
 create trigger docs_public_notify after insert or update or delete on public.docs
   for each row execute function public.docs_public_notify();
 
+-- ---------- emails de invitación (los manda /api/invite con Brevo) ----------
+create table if not exists public.invite_usage (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  day date not null,
+  n integer not null default 0,
+  primary key (user_id, day)
+);
+alter table public.invite_usage enable row level security;
+-- el dueño del viaje pide mandar el email a una invitación pendiente; máximo «lim» emails por día y persona
+create or replace function public.invite_take(t text, mail text, lim integer) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare e text := lower(trim(mail)); used integer; d date := (now() at time zone 'America/Los_Angeles')::date; r jsonb;
+begin
+  if auth.uid() is null or public.trip_role(t) is distinct from 'owner' then return jsonb_build_object('error','solo_dueno'); end if;
+  if not exists (select 1 from public.trip_invites where trip_id = t and email = e) then return jsonb_build_object('error','sin_invitacion'); end if;
+  insert into public.invite_usage (user_id, day, n) values (auth.uid(), d, 0) on conflict do nothing;
+  update public.invite_usage set n = n + 1 where user_id = auth.uid() and day = d and n < lim returning n into used;
+  if used is null then return jsonb_build_object('error','limite'); end if;
+  select jsonb_build_object('email', e,
+    'destination', coalesce((select data->>'destination' from public.docs where path = 'trips/' || t), ''),
+    'from_name', coalesce(nullif(p.name,''), split_part(p.email,'@',1)), 'from_email', p.email,
+    'role', (select role from public.trip_invites where trip_id = t and email = e))
+  into r from public.profiles p where p.id = auth.uid();
+  return r;
+end $$;
+revoke all on function public.invite_take(text, text, integer) from public, anon;
+grant execute on function public.invite_take(text, text, integer) to authenticated;
+
 -- permisos de las funciones
 revoke all on function public.ai_take(integer) from public, anon;
 grant execute on function public.ai_take(integer), public.trip_people(text), public.share_trip(text,text,text),
