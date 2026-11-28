@@ -26,7 +26,7 @@ h1{font-family:var(--display);font-weight:700;font-size:clamp(30px,7vw,44px);lin
 header p{margin:0;color:var(--muted);max-width:60ch}
 .tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
 .tabs button{font-family:var(--display);font-weight:500;font-size:15px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:8px 14px;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:7px}
-.tabs button .dot{width:9px;height:9px;border-radius:50%}
+.tabs button .dot{width:11px;height:11px;clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)}
 .tabs button[aria-selected="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .tabs button:focus-visible,.stop summary:focus-visible,a.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .dayhead h2{font-family:var(--display);font-weight:700;font-size:24px;line-height:1.15;margin:0 0 4px;text-wrap:balance}
@@ -138,7 +138,7 @@ button.btn.primary{background:var(--ink);color:var(--bg)}
 .ovmapcard .mapwrap svg{display:block;width:100%}
 .ovchips{display:flex;gap:6px;overflow-x:auto;padding:10px 10px 2px;scrollbar-width:none}
 .ovchip{flex:none;font-family:var(--display);font-size:14px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:6px 11px;display:flex;align-items:center;gap:6px;cursor:pointer}
-.ovchip i{width:10px;height:10px;border-radius:50%;display:block}
+.ovchip i{width:13px;height:13px;display:block;clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)}
 .ovchip[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .ovchip:focus-visible,.ovgo:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .ovhint{margin:4px 12px 10px;font-size:13px;color:var(--muted)}
@@ -146,7 +146,7 @@ button.btn.primary{background:var(--ink);color:var(--bg)}
 .ovday{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--c);border-radius:12px;padding:12px 14px;cursor:pointer;transition:box-shadow .2s,border-color .2s}
 .ovday.on{box-shadow:0 0 0 2px var(--c);border-color:var(--c)}
 .ovtop{display:flex;gap:10px;align-items:flex-start}
-.ovn{flex:none;width:30px;height:30px;border-radius:50%;background:var(--c);color:#fff;font-family:var(--display);font-weight:700;display:flex;align-items:center;justify-content:center;font-size:15px;margin-top:2px}
+.ovn{flex:none;width:36px;height:36px;clip-path:polygon(50% 0,63% 32%,98% 35%,72% 58%,79% 93%,50% 75%,21% 93%,28% 58%,2% 35%,37% 32%);padding-top:4px;box-sizing:border-box;background:var(--c);color:#fff;font-family:var(--display);font-weight:700;display:flex;align-items:center;justify-content:center;font-size:15px;margin-top:2px}
 .ovt{min-width:0}
 .ovdate{font-family:var(--mono);font-size:12px;color:var(--muted)}
 .ovday h3{font-family:var(--display);font-size:18px;margin:1px 0 0;line-height:1.25}
@@ -621,7 +621,7 @@ button.check:disabled{opacity:.5;cursor:default}
               <button type="button" id="zin" aria-label="Acercar">+</button>
               <button type="button" id="zout" aria-label="Alejar">−</button>
               <button type="button" id="zfit" class="fit" aria-label="Ver todo el día">⤢</button>
-              <button type="button" id="zhotel" class="fit" aria-label="Centrar en el alojamiento">★</button>
+              <button type="button" id="zhotel" class="fit" aria-label="Centrar en el alojamiento">⌂</button>
             </div>
             <span class="mapbusy" hidden><span class="spin" aria-hidden="true"></span>Sumando detalle al mapa…</span>
           </div>

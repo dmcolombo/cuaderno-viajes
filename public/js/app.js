@@ -791,6 +791,12 @@ async function genDay(id){
     lugares:cLbl(r.lugares,28,"rank"),estaciones:cLbl(r.estaciones,14,"tipo"),barrios:cLbl(r.barrios,10),at:Date.now()};
 }
 
+/* estrella = día · círculo = actividad · casita = alojamiento */
+function starPoly(x,y,R,ir){ir=ir||0.5;let s=[];for(let j=0;j<10;j++){const rr=j%2?R*ir:R,a=-Math.PI/2+j*Math.PI/5;s.push((x+rr*Math.cos(a)).toFixed(1)+","+(y+rr*Math.sin(a)).toFixed(1));}return s.join(" ");}
+function houseSVG(x,y,s){const F=v=>v.toFixed(1);
+  return '<path d="M'+F(x-s)+' '+F(y-0.05*s)+'L'+F(x)+' '+F(y-s)+'L'+F(x+s)+' '+F(y-0.05*s)+'H'+F(x+0.72*s)+'V'+F(y+0.85*s)+'H'+F(x-0.72*s)+'V'+F(y-0.05*s)+'Z" fill="var(--ink)" stroke="var(--card)" stroke-width="1.6" stroke-linejoin="round"/>'+
+    '<rect x="'+F(x-0.22*s)+'" y="'+F(y+0.3*s)+'" width="'+F(0.44*s)+'" height="'+F(0.55*s)+'" fill="var(--card)"/>';}
+const HOUSE_ICON='<svg viewBox="-12 -12 24 24" width="14" height="14" style="vertical-align:-2px" aria-hidden="true">'+houseSVG(0,0,10)+'</svg>';
 function draw(){
   if(!T||cur<0||!view||VIEW!=="trip")return;
   const d=DAYS[cur], svg=$("#map"), [W,H]=size(), k=view.k, L=LIST, span=W/k;
@@ -824,14 +830,13 @@ function draw(){
   if(sel>=0&&pts[sel]){const p=pts[sel],nm=L[sel].name,tw=Math.min(nm.length*7.2+16,W-70);const tx=Math.min(Math.max(p[0]-tw/2,10),W-tw-58),ty=p[1]-50<6?p[1]+24:p[1]-50;
     g+='<rect x="'+tx.toFixed(1)+'" y="'+ty.toFixed(1)+'" width="'+tw.toFixed(1)+'" height="26" rx="6" fill="var(--ink)"/><text x="'+(tx+tw/2).toFixed(1)+'" y="'+(ty+17.5).toFixed(1)+'" fill="var(--bg)" font-size="13" text-anchor="middle">'+esc(nm.length>44?nm.slice(0,42)+"…":nm)+'</text>';}
   if(H0){
-    const starPts=(x,y,R)=>{let s=[];for(let j=0;j<10;j++){const rr=j%2?R*0.45:R,a=-Math.PI/2+j*Math.PI/5;s.push((x+rr*Math.cos(a)).toFixed(1)+","+(y+rr*Math.sin(a)).toFixed(1));}return s.join(" ");};
     if(hq[0]>8&&hq[0]<W-8&&hq[1]>8&&hq[1]<H-8){
-      g+='<g class="hotel" style="cursor:pointer"><circle cx="'+hq[0].toFixed(1)+'" cy="'+hq[1].toFixed(1)+'" r="17" fill="var(--card)" opacity=".9"/><polygon points="'+starPts(hq[0],hq[1],15)+'" fill="var(--star)" stroke="var(--ink)" stroke-width="1.5" stroke-linejoin="round"/></g>';
+      g+='<g class="hotel" style="cursor:pointer"><circle cx="'+hq[0].toFixed(1)+'" cy="'+hq[1].toFixed(1)+'" r="16" fill="var(--card)" opacity=".9"/>'+houseSVG(hq[0],hq[1],11)+'</g>';
       const rt=hq[0]>W-110; if(span<40000)g+='<text x="'+(rt?hq[0]-19:hq[0]+19).toFixed(1)+'" y="'+(hq[1]+4).toFixed(1)+'"'+(rt?' text-anchor="end"':'')+' fill="var(--ink)" font-size="12" font-weight="700" stroke="var(--land)" stroke-width="3" paint-order="stroke">Alojamiento</text>';
     } else {
       const cxs=W/2,cys=H/2,dx=hq[0]-cxs,dy=hq[1]-cys,m=22,f=Math.min((W/2-m)/Math.abs(dx||1e-6),(H/2-m)/Math.abs(dy||1e-6));
       const ex=Math.min(Math.max(cxs+dx*f,22),W-70),ey=Math.min(Math.max(cys+dy*f,22),H-50),ang=Math.atan2(hq[1]-ey,hq[0]-ex),l=7;
-      g+='<g class="hotel" style="cursor:pointer"><circle cx="'+ex.toFixed(1)+'" cy="'+ey.toFixed(1)+'" r="16" fill="var(--card)" stroke="var(--line)"/><polygon points="'+starPts(ex,ey,11)+'" fill="var(--star)" stroke="var(--ink)" stroke-width="1.2" stroke-linejoin="round"/>'+
+      g+='<g class="hotel" style="cursor:pointer"><circle cx="'+ex.toFixed(1)+'" cy="'+ey.toFixed(1)+'" r="16" fill="var(--card)" stroke="var(--line)"/>'+houseSVG(ex,ey,9)+
         '<polygon points="'+(ex+Math.cos(ang)*24).toFixed(1)+','+(ey+Math.sin(ang)*24).toFixed(1)+' '+(ex+Math.cos(ang)*17+Math.cos(ang+Math.PI/2)*l).toFixed(1)+','+(ey+Math.sin(ang)*17+Math.sin(ang+Math.PI/2)*l).toFixed(1)+' '+(ex+Math.cos(ang)*17-Math.cos(ang+Math.PI/2)*l).toFixed(1)+','+(ey+Math.sin(ang)*17-Math.sin(ang+Math.PI/2)*l).toFixed(1)+'" fill="var(--ink)"/></g>';
     }
   }
@@ -880,7 +885,7 @@ function render(refit){
   }
   if(refit||!view||(!view.touched&&(view.sig!==fitSig(dayFitPts())||view.W!==size()[0])))fitView();
   const done=LIST.filter(s=>isDone(s.id)).length;
-  let lg=(hotel()?'<span><b style="color:var(--star);-webkit-text-stroke:.6px var(--ink)">★</b>&nbsp;'+esc(hotel().name)+'</span>':'')+'<span>'+LIST.length+' paradas</span><span><b>'+done+'</b> hechas</span>';
+  let lg=(hotel()?'<span>'+HOUSE_ICON+'&nbsp;'+esc(hotel().name)+'</span>':'')+'<span>'+LIST.length+' paradas</span><span><b>'+done+'</b> hechas</span>';
   $("#legend").innerHTML=lg;
   $("#zhotel").hidden=!hotel();
   $("#progress").style.width=(LIST.length?done/LIST.length*100:0)+"%";
@@ -1711,9 +1716,9 @@ function drawOverview(){
     if(span<2600){const nm=v.s.name;stL+=LB.lab(v.p[0]+12,v.p[1]+4,nm.length>28?nm.slice(0,26)+"…":nm,{an:"start",sz:11.5});}});
   /* insignias y nombre de la zona de cada día (antes que el resto de los nombres) */
   let bG="";
-  BV.sort((a,b)=>(a.x.i===OVSEL)-(b.x.i===OVSEL)).forEach(b=>{const x=b.x,px=b.px,py=b.py,on=OVSEL===x.i,rr=zin?(on?13:11):(on?16:13.5);
-    bG+='<g class="ovb" data-i="'+x.i+'" style="cursor:pointer" opacity="'+(dim(x)?0.35:zin?0.92:1)+'"><circle cx="'+f(px)+'" cy="'+f(py)+'" r="'+rr+'" fill="'+esc(x.d.color)+'" stroke="var(--card)" stroke-width="2.5"/>'+
-      '<text x="'+f(px)+'" y="'+f(py+4.6)+'" fill="#fff" font-size="'+(on?15:13)+'" font-weight="700" text-anchor="middle" font-family="var(--display)">'+(x.i+1)+'</text></g>';
+  BV.sort((a,b)=>(a.x.i===OVSEL)-(b.x.i===OVSEL)).forEach(b=>{const x=b.x,px=b.px,py=b.py,on=OVSEL===x.i,rr=zin?(on?19:16):(on?23:19.5);
+    bG+='<g class="ovb" data-i="'+x.i+'" style="cursor:pointer" opacity="'+(dim(x)?0.35:zin?0.92:1)+'"><polygon points="'+starPoly(px,py,rr,0.56)+'" fill="'+esc(x.d.color)+'" stroke="var(--card)" stroke-width="2.2" stroke-linejoin="round"/>'+
+      '<text x="'+f(px)+'" y="'+f(py+5.4)+'" fill="#fff" font-size="'+(on?14:12.5)+'" font-weight="700" text-anchor="middle" font-family="var(--display)">'+(x.i+1)+'</text></g>';
     if(!zin&&(on||(trip&&OVSEL<0&&B.length<=10))){const z=ovZone(x)||x.d.title||"";if(z){const t=z.length>26?z.slice(0,24)+"…":z,tw=t.length*6.6+4;
       const opts=[[px+19,py-8,"start"],[px-19-tw,py-8,"end"],[px-tw/2,py+17,"mid"],[px-tw/2,py-33,"mid"]];
       let c=opts.find(o=>LB.free([o[0],o[1],o[0]+tw,o[1]+16])); if(!c&&on)c=opts[px>W-150?1:0];
@@ -1748,8 +1753,7 @@ function drawOverview(){
   });
   g+=base.L+stG;
   /* alojamiento */
-  if(hq&&hq[0]>8&&hq[0]<W-8&&hq[1]>8&&hq[1]<H-8){let s=[];for(let j=0;j<10;j++){const rr=j%2?5.4:12,a=-Math.PI/2+j*Math.PI/5;s.push(f(hq[0]+rr*Math.cos(a))+","+f(hq[1]+rr*Math.sin(a)));}
-    g+='<polygon points="'+s.join(" ")+'" fill="var(--star)" stroke="var(--ink)" stroke-width="1.3" stroke-linejoin="round"/>';}
+  if(hq&&hq[0]>8&&hq[0]<W-8&&hq[1]>8&&hq[1]<H-8)g+=houseSVG(hq[0],hq[1],9);
   g+=stL+bG+scaleBar(k,W,H,span);
   svg.innerHTML=g;
   if(zin){const ids=D.filter(x=>x.cen&&x.d.ready).filter(x=>{const p=P(x.cen.lat,x.cen.lng);return p[0]>-W*0.3&&p[0]<W*1.3&&p[1]>-H*0.3&&p[1]<H*1.3;}).map(x=>x.d.id);ensureMapData(ids);}
