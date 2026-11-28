@@ -1916,7 +1916,8 @@ function setupDict(d){
       t.part.textContent=""; DICTT=null;
       if(reason==="time_limit")t.msg("Se llegó al tiempo máximo de grabación. Toquen otra vez para seguir.");
       else if(reason==="not_granted")t.msg("No hay permiso para usar el micrófono. Pueden escribir o usar el micrófono del teclado.");
-      else if(reason==="upstream_error"||reason==="unavailable"||reason==="rate_limited")t.msg("La grabación se cortó. Prueben de nuevo o escriban.");
+      else if(reason==="unavailable")t.msg("El micrófono de la página no respondió en este dispositivo. Toquen el cuadro de texto y usen el micrófono del teclado para dictar.");
+      else if(reason==="upstream_error"||reason==="rate_limited")t.msg("La grabación se cortó. Prueben de nuevo o escriban.");
       else if((reason==="stopped"||reason==="viewer_stopped")&&t.ta.value.trim())t.done();
     }
   });
@@ -1930,7 +1931,8 @@ function startDict(t){
     if(DICTT===t)DICTT=null; t.btn.classList.remove("rec"); t.part.textContent="";
     const c=e&&e.code;
     if(c==="not_granted")t.msg("No hay permiso para usar el micrófono. Pueden escribir o usar el micrófono del teclado.");
-    else if(c!=="stopped"&&c!=="dismissed")t.msg("No se pudo abrir el micrófono. Prueben de nuevo.");
+    else if(c==="unavailable")t.msg("El micrófono de la página no respondió en este dispositivo. Toquen el cuadro de texto y usen el micrófono del teclado para dictar.");
+    else if(c!=="stopped"&&c!=="dismissed")t.msg("No se pudo abrir el micrófono. Prueben de nuevo o usen el micrófono del teclado.");
   });
 }
 function stopDict(){if(DICT&&DICT.active())DICT.stop().catch(()=>{});}
