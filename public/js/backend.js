@@ -213,7 +213,7 @@ function loadQuota(){
   if(PUBTOK || !ME) return Promise.resolve();
   if(!quotaLoaded) quotaLoaded = (async () => {
     try{
-      const g = await fetch(CFG.aiEndpoint || "/api/ai", {method:"GET"}); const j = await g.json(); if(j && j.limit) LAST_LIMIT = j.limit;
+      const g = await fetch((CFG.apiBase || "") + "/api/ai", {method:"GET"}); const j = await g.json(); if(j && j.limit) LAST_LIMIT = j.limit;
       const day = new Date().toLocaleDateString("en-CA", {timeZone:"America/Los_Angeles"});
       const {data} = await sb.from("ai_usage").select("n").eq("day", day).eq("user_id", ME.id).maybeSingle();
       if(LAST_LIMIT != null) LAST_LEFT = LAST_LIMIT - ((data && data.n) || 0);
@@ -228,7 +228,7 @@ async function aiFetch(body, signal){
   if(!tok) throw err("not_granted");
   let res;
   try{
-    res = await fetch(CFG.aiEndpoint || "/api/ai", {method:"POST", headers:{"content-type":"application/json", authorization:"Bearer "+tok}, body:JSON.stringify(body), signal});
+    res = await fetch((CFG.apiBase || "") + "/api/ai", {method:"POST", headers:{"content-type":"application/json", authorization:"Bearer "+tok}, body:JSON.stringify(body), signal});
   }catch(e){ if(e && e.name === "AbortError") throw err("cancelled"); throw err("upstream_error"); }
   const hl = res.headers.get("x-ai-limit"), hr = res.headers.get("x-ai-left");
   if(hl) LAST_LIMIT = +hl; if(hr != null && hr !== "") LAST_LEFT = +hr;
@@ -389,7 +389,7 @@ function inviteButtons(mail, small){
 async function sendInvite(mail){
   try{
     const {data} = await sb.auth.getSession(); const tok = data && data.session && data.session.access_token;
-    const res = await fetch("/api/invite", {method:"POST", headers:{"content-type":"application/json", authorization:"Bearer "+tok}, body:JSON.stringify({trip:T.id, email:mail})});
+    const res = await fetch((CFG.apiBase || "") + "/api/invite", {method:"POST", headers:{"content-type":"application/json", authorization:"Bearer "+tok}, body:JSON.stringify({trip:T.id, email:mail})});
     const j = await res.json().catch(() => ({}));
     return res.ok ? {ok:true} : {ok:false, code:j.code || "error"};
   }catch(e){ return {ok:false, code:"network"}; }

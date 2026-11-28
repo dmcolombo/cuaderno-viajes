@@ -11,7 +11,8 @@
 // Con {search:true} la consulta usa la búsqueda de Google de Gemini; si esa cuota se agotó, responde sin buscar.
 import { SUPABASE_URL, SUPABASE_KEY } from "../../shared/config.js";
 
-const json = (status, obj) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json; charset=utf-8" } });
+const CORS = { "access-control-allow-origin": "https://dmcolombo.github.io", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-expose-headers": "x-ai-left, x-ai-limit, x-ai-searched", vary: "origin" };
+const json = (status, obj) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json; charset=utf-8", ...CORS } });
 
 export async function onRequestPost({ request, env }) {
   if (!env.GEMINI_API_KEY) return json(503, { code: "capability_disabled", message: "Falta GEMINI_API_KEY en Cloudflare." });
@@ -96,10 +97,13 @@ export async function onRequestPost({ request, env }) {
     } catch (e) {}
     try { await w.close(); } catch (e) {}
   })();
-  return new Response(readable, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-ai-left": String(left), "x-ai-limit": String(lim), "x-ai-searched": searched ? "1" : "0" } });
+  return new Response(readable, { headers: { ...CORS, "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-ai-left": String(left), "x-ai-limit": String(lim), "x-ai-searched": searched ? "1" : "0" } });
 }
 
 // cupo diario configurado (para mostrarlo en la app)
 export const onRequestGet = ({ env }) => json(200, { limit: Math.max(1, parseInt(env.AI_DAILY_LIMIT || "100", 10) || 100), search: !!env.GEMINI_API_KEY });
+
+// copia de respaldo en GitHub Pages: permiso del navegador para llamar acá
+export const onRequestOptions = () => new Response(null, { status: 204, headers: CORS });
 
 export const onRequest = () => json(405, { code: "method_not_allowed" });
