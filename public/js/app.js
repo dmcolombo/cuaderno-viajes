@@ -13,6 +13,7 @@ function addDays(iso,n){const d=dOf(iso);d.setUTCDate(d.getUTCDate()+n);return i
 function nDays(a,b){return Math.round((dOf(b)-dOf(a))/864e5)+1;}
 const F=(o)=>new Intl.DateTimeFormat("es",Object.assign({timeZone:"UTC"},o));
 function cap(s){return s.charAt(0).toUpperCase()+s.slice(1);}
+function chipDate(iso){const d=dOf(iso);return dayLabel(iso)+"/"+(d.getUTCMonth()+1);}
 function dayLabel(iso){const d=dOf(iso);return cap(F({weekday:"short"}).format(d).replace(".",""))+" "+d.getUTCDate();}
 function dayLong(iso){const d=dOf(iso);return cap(F({weekday:"long"}).format(d))+" "+d.getUTCDate()+" de "+F({month:"long"}).format(d);}
 function rangeTxt(a,b){
@@ -1775,7 +1776,7 @@ function renderOverview(){
   h+='<div class="mapcard ovmapcard"><div class="mapwrap"><svg id="ovmap" role="img" aria-label="Mapa esquemático con la zona que recorren cada día, un color por día. Arrastren para mover; pellizquen o usen los botones para acercar o alejar."></svg>'+
     '<div class="zoom"><button type="button" id="ovzin" aria-label="Acercar">+</button><button type="button" id="ovzout" aria-label="Alejar">−</button><button type="button" id="ovzfit" class="fit" aria-label="Ver todo el viaje">⤢</button></div>'+
     '<span class="mapbusy"'+(MAPRUN?'':' hidden')+'><span class="spin" aria-hidden="true"></span>Sumando detalle al mapa…</span></div>'+
-    '<div class="ovchips" role="group" aria-label="Resaltar un día en el mapa">'+DAYS.map((d,i)=>'<button type="button" class="ovchip" data-i="'+i+'" aria-pressed="'+(OVSEL===i)+'"><i style="background:'+esc(d.color)+'"></i>Día '+(i+1)+'</button>').join("")+'</div>'+
+    '<div class="ovchips" role="group" aria-label="Resaltar un día en el mapa">'+DAYS.map((d,i)=>'<button type="button" class="ovchip" data-i="'+i+'" aria-pressed="'+(OVSEL===i)+'"><i style="background:'+esc(d.color)+'"></i>Día '+(i+1)+(d.iso?'<small>'+esc(chipDate(d.iso))+'</small>':'')+'</button>').join("")+'</div>'+
     '<p class="ovhint">Cada color es un día. Toquen un día para resaltarlo; la zona marca por dónde se mueven, no el lugar exacto. Pellizquen o usen + y −: al acercar aparecen las paradas, las calles y las plazas; al alejar, las ciudades y la región.</p></div>';
   h+='<ol class="ovdays">'+D.map(x=>{const d=x.d,z=ovZone(x),must=(d.must||[]).slice(0,4);
     const meta=[];
