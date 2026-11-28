@@ -313,7 +313,7 @@ function renderShareSheet(){
     return '<li><span>'+escH(nm)+(me?' <small>(ustedes)</small>':'')+'<br><small>'+(r.pending?'Invitación pendiente: entra cuando cree su cuenta con este email · '+ROLE_TXT[r.role]:escH(r.email)+' · '+ROLE_TXT[r.role])+'</small></span><span class="irow">'+act+'</span></li>';
   }).join("") + '</ul>';
   if(owner){
-    h += '<form class="exopt" id="sh-form"><h3>Invitar a alguien</h3><p class="hint">Escriban el email con el que la persona tiene (o va a crear) su cuenta en el Cuaderno.</p>'+
+    h += '<form class="exopt" id="sh-form"><h3>Invitar a alguien</h3><p class="hint">Escriban el email con el que esa persona se registró en el Cuaderno. Si todavía no tiene cuenta, que se registre primero.</p>'+
       '<input type="email" id="sh-mail" required placeholder="nombre@email.com" autocomplete="email" style="font-family:var(--display);font-size:16px;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);width:100%;box-sizing:border-box">'+
       '<div class="irow"><select id="sh-r" style="font-family:var(--display);font-size:15px;padding:7px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)"><option value="editor">Puede editar</option><option value="viewer">Solo lectura</option></select><button type="submit" class="btn primary">Invitar</button></div><p class="hint" id="sh-msg" aria-live="polite"></p></form>';
   }
@@ -330,8 +330,9 @@ function renderShareSheet(){
     e.preventDefault(); const msg = qs("#sh-msg"), mail = qs("#sh-mail").value.trim(), r = qs("#sh-r").value;
     msg.textContent = "Invitando…";
     const {data, error} = await sb.rpc("share_trip", {t:T.id, mail, r});
-    if(error){ msg.textContent = /propio/.test(error.message) ? "Ese es su propio email." : /email/.test(error.message) ? "Revisen el email." : "No se pudo invitar. Prueben de nuevo."; return; }
-    msg.textContent = data === "added" ? "Listo: ya lo ve en su lista. Mándenle el enlace." : "Invitación guardada: cuando esa persona cree su cuenta con ese email, verá el viaje. Mándenle el enlace.";
+    if(error){ msg.textContent = /propio/.test(error.message) ? "Ese es su propio email." : /sin_cuenta/.test(error.message) ? "No hay ninguna cuenta con ese email. Pídanle que se registre en el Cuaderno con ese mismo email y vuelvan a invitarla." : /email/.test(error.message) ? "Revisen el email." : "No se pudo invitar. Prueben de nuevo."; return; }
+    if(data !== "added"){ await sb.rpc("cancel_invite", {t:T.id, mail}); msg.textContent = "No hay ninguna cuenta con ese email. Pídanle que se registre en el Cuaderno con ese mismo email y vuelvan a invitarla."; return; }
+    msg.textContent = "Listo: ya ve el viaje en su lista. Mándenle el enlace si quieren.";
     qs("#sh-mail").value = "";
     PEOPLE_ROWS = await loadPeople(T.id); const keep = msg.textContent; renderShareSheet(); const m2 = qs("#sh-msg"); if(m2) m2.textContent = keep;
   };
@@ -369,64 +370,6 @@ function tileLayer(P, k, W, H){
     g += '<image href="'+url+'" x="'+(p0[0]-0.3).toFixed(1)+'" y="'+(p0[1]-0.3).toFixed(1)+'" width="'+(p1[0]-p0[0]+0.6).toFixed(1)+'" height="'+(p1[1]-p0[1]+0.6).toFixed(1)+'" preserveAspectRatio="none"/>';
   }
   return g + '</g>';
-}
-
-/* ---------------- importar viajes de un archivo (copia de la versión de Claude) ----------------
-   Formato: {"format":"cuaderno-viajes/1","docs":{"trips/<id>":{…},"trips/<id>/<col>/<doc>":{…}},
-             "assets":{"<idViejo>":{"type":"image/jpeg","data":"<base64>"}}}
-   "__ME__" en by/doneBy/who se reemplaza por la persona que importa. */
-async function importBundle(B, onProg){
-  if(!B || B.format !== "cuaderno-viajes/1" || !B.docs) throw new Error("El archivo no es una copia del Cuaderno.");
-  const say = t => { try{ onProg && onProg(t); }catch(e){} };
-  let txt = JSON.stringify(B.docs).replace(/__ME__/g, ME.id);
-  const docs = JSON.parse(txt);
-  const trips = Object.keys(docs).filter(p => /^trips\/[a-z0-9]+$/.test(p)).map(p => p.split("/")[1]);
-  const done = [];
-  for(const t0 of trips){
-    let t = t0;
-    const root = docs["trips/"+t0];
-    say("Copiando «"+(root.destination||t0)+"»…");
-    let r = await sb.from("docs").insert({path:"trips/"+t, data:root});
-    if(r.error){ t = "t" + Date.now().toString(36) + Math.random().toString(36).slice(2,5); r = await sb.from("docs").insert({path:"trips/"+t, data:root}); }
-    if(r.error) throw new Error("No se pudo crear «"+(root.destination||t0)+"»: "+r.error.message);
-    const rows = [];
-    for(const p of Object.keys(docs)){
-      const seg = p.split("/");
-      if(seg[1] !== t0 || seg.length !== 4) continue;
-      const d = docs[p];
-      if(seg[2] === "fotos" && d.asset && B.assets && B.assets[d.asset]){
-        const a = B.assets[d.asset];
-        const bin = Uint8Array.from(atob(a.data), c => c.charCodeAt(0));
-        try{ const up = await ASSETS.upload(new Blob([bin], {type:a.type||"image/jpeg"}), {type:a.type||"image/jpeg", trip:t}); d.asset = up.id; }
-        catch(e){ continue; }
-        say("Copiando fotos de «"+(root.destination||t0)+"»…");
-      } else if(seg[2] === "fotos" && d.asset) continue;
-      rows.push({path:"trips/"+t+"/"+seg[2]+"/"+seg[3], data:d});
-    }
-    for(let i = 0; i < rows.length; i += 200){
-      const {error} = await sb.from("docs").upsert(rows.slice(i, i+200), {onConflict:"path"});
-      if(error) throw new Error("Falló al copiar «"+(root.destination||t0)+"»: "+error.message);
-    }
-    ROLES[t] = "owner"; done.push(root.destination || t);
-  }
-  return done;
-}
-function importUI(){
-  const head = qs("#home .homeact"); if(!head || qs("#imp-file")) return;
-  const lab = document.createElement("label");
-  lab.className = "btn bigbtn"; lab.style.position = "relative"; lab.style.overflow = "hidden"; lab.style.cursor = "pointer";
-  lab.innerHTML = 'Importar copia<input type="file" id="imp-file" accept=".json,application/json" style="position:absolute;inset:0;opacity:0;cursor:pointer">';
-  head.appendChild(lab);
-  qs("#imp-file").onchange = async e => {
-    const f = e.target.files && e.target.files[0]; if(!f) return;
-    try{
-      const B = JSON.parse(await f.text());
-      const names = await importBundle(B, t => toastMsg(t));
-      toastMsg("Listo: " + names.join(", ") + ". Recargando…");
-      setTimeout(() => location.reload(), 1200);
-    }catch(x){ toastMsg(x.message || "No se pudo importar el archivo."); }
-    e.target.value = "";
-  };
 }
 
 /* ---------------- avisos ---------------- */
@@ -498,7 +441,7 @@ async function onSession(session){
   NAMES[ME.id] = ME.name;
   await refreshRoles();
   DB.live();
-  accountBar(); importUI();
+  accountBar();
   // envolver la apertura de un viaje para cargar sus personas y permisos
   const _open = openTrip;
   openTrip = function(id){ const fresh = !T || T.id !== id; _open(id); if(fresh) afterOpen(id); };
@@ -522,7 +465,7 @@ async function start(){
 window.Backend = {
   start, fileURL, dailyMsg, tileLayer, tiles: CFG.tiles !== false,
   role: id => ROLES[id] || null,
-  renderShare: renderShareSheet, leave, importBundle,
+  renderShare: renderShareSheet, leave,
   sb
 };
 })();

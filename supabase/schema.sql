@@ -178,9 +178,7 @@ begin
       on conflict (trip_id, user_id) do update set role = case when trip_members.role = 'owner' then 'owner' else excluded.role end;
     return 'added';
   end if;
-  insert into public.trip_invites (trip_id, email, role, invited_by) values (t, e, r, auth.uid())
-    on conflict (trip_id, email) do update set role = excluded.role;
-  return 'invited';
+  raise exception 'sin_cuenta';
 end $$;
 
 create or replace function public.set_member_role(t text, u uuid, r text) returns void
