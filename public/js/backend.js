@@ -312,22 +312,32 @@ SAMPLER.limits = async () => ({images:{maxCount:6}});
 function makeDict(){
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if(!SR) return null;
-  let rec = null, on = false;
+  // En el iPhone, desde la app añadida a la pantalla de inicio, el reconocimiento de voz de la página no arranca nunca:
+  // ahí se usa el micrófono del teclado.
+  const iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
+  if(iOS && standalone) return null;
+  let rec = null, on = false, cancel = null;
   const L = {p:[], f:[], s:[]}, emit = (k, x) => L[k].forEach(fn => { try{ fn(x); }catch(e){} });
   return {
     onPartial: fn => L.p.push(fn), onFinal: fn => L.f.push(fn), onState: fn => L.s.push(fn),
     active: () => on,
     start: (opt) => new Promise((resolve, reject) => {
-      opt = opt || {}; let reason = "stopped", started = false;
-      rec = new SR(); rec.lang = opt.language === "es" ? "es-ES" : (opt.language || "es-ES"); rec.continuous = true; rec.interimResults = true;
-      rec.onstart = () => { on = true; started = true; emit("s", {state:"listening"}); resolve(); };
-      rec.onresult = e => { let interim = ""; for(let i = e.resultIndex; i < e.results.length; i++){ const r = e.results[i]; if(r.isFinal) emit("f", {text: r[0].transcript.trim() + " "}); else interim += r[0].transcript; } emit("p", {text: interim}); };
-      rec.onerror = e => { reason = (e.error === "not-allowed" || e.error === "service-not-allowed") ? "not_granted" : (e.error === "no-speech" || e.error === "aborted") ? "stopped" : "upstream_error"; if(!started) reject(err(reason === "not_granted" ? "not_granted" : "error")); };
-      rec.onend = () => { on = false; emit("s", {state:"idle", reason}); };
+      opt = opt || {}; let reason = "stopped", started = false, ended = false;
+      const finish = r => { if(ended) return; ended = true; clearTimeout(wd); on = false; cancel = null; emit("s", {state:"idle", reason: r}); };
+      const r0 = new SR(); rec = r0; r0.lang = opt.language === "es" ? "es-ES" : (opt.language || "es-ES"); r0.continuous = !iOS; r0.interimResults = true;
+      on = true;
+      // si el micrófono no llega a abrirse (pasa en algunos iPhone), no se queda colgado: se avisa y se puede escribir o usar el teclado
+      const wd = setTimeout(() => { if(started) return; try{ r0.abort(); }catch(e){} reject(err("unavailable")); finish("unavailable"); }, 12000);
+      cancel = () => { if(started) return false; try{ r0.abort(); }catch(e){} reject(err("stopped")); finish("dismissed"); return true; };
+      r0.onstart = () => { if(ended) return; started = true; emit("s", {state:"listening"}); resolve(); };
+      r0.onresult = e => { let interim = ""; for(let i = e.resultIndex; i < e.results.length; i++){ const r = e.results[i]; if(r.isFinal) emit("f", {text: r[0].transcript.trim() + " "}); else interim += r[0].transcript; } emit("p", {text: interim}); };
+      r0.onerror = e => { reason = (e.error === "not-allowed" || e.error === "service-not-allowed") ? "not_granted" : (e.error === "no-speech" || e.error === "aborted") ? "stopped" : "upstream_error"; if(!started){ reject(err(reason === "not_granted" ? "not_granted" : "error")); finish(reason); } };
+      r0.onend = () => { if(!started) reject(err(reason === "not_granted" ? "not_granted" : "error")); finish(reason); };
       emit("s", {state:"starting"});
-      try{ rec.start(); }catch(e){ reject(err("error")); }
+      try{ r0.start(); }catch(e){ reject(err("error")); finish("upstream_error"); }
     }),
-    stop: async () => { if(rec) try{ rec.stop(); }catch(e){} }
+    stop: async () => { if(cancel && cancel()) return; if(rec) try{ rec.stop(); }catch(e){} }
   };
 }
 
