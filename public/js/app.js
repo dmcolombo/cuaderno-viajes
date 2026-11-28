@@ -275,7 +275,7 @@ function errTxt(e){
   const c=e&&e.code;
   return c==="not_granted"||c==="sampling_disabled"?"La app no tiene permiso para consultar a la IA. Toquen «Seguir armando» y acepten el permiso cuando aparezca."
     :c==="daily_limit"?Backend.dailyMsg()
-    :c==="rate_limited"?"Demasiadas consultas seguidas. Esperen un minuto y toquen «Seguir armando»."
+    :c==="rate_limited"?Backend.aiErr(c)
     :c==="invalid_json"?"Una respuesta llegó incompleta. Toquen «Seguir armando» para reintentar."
     :"No se pudo completar ("+(c||"error")+"). Toquen «Seguir armando» para reintentar.";
 }
@@ -1997,7 +1997,7 @@ function openChat(){
   if(!T)return; const box=$("#chatsheet"); box.hidden=false; document.body.style.overflow="hidden";
   const m=T.meta, dl=cur>=0&&DAYS[cur]?DAYS[cur]:null;
   box.innerHTML='<div class="sheet chsheet" role="dialog" aria-modal="true" aria-labelledby="ch-t"><div class="sheethead"><h2 id="ch-t">Pedir cambios</h2><button type="button" class="btn ghost" id="ch-close">Cerrar</button></div>'+
-    '<div class="chscroll" id="ch-scroll"><p class="chlead">Pídanle a la IA que agregue, quite, mueva o cambie cosas en un día o en todos. Con el clip suman fotos o documentos (una reserva, un PDF) para que la IA los tenga en cuenta. Los cambios quedan marcados en color y se pueden deshacer.</p>'+
+    '<div class="chscroll" id="ch-scroll"><p class="chlead">Pídanle a la IA que agregue, quite, mueva o cambie cosas en un día o en todos. Con el clip suman fotos o documentos (una reserva, un PDF) para que la IA los tenga en cuenta. Los cambios quedan marcados en color y se pueden deshacer.</p><p class="hint aiq" id="ch-q"></p>'+
     '<div class="chmsgs" id="ch-msgs" aria-live="polite"></div><div class="chsug" id="ch-sug"></div>'+
     '<p class="chnote" id="ch-msg" aria-live="polite"></p><p class="chpart" id="ch-part"></p>'+
     '<div class="chatt" id="ch-att" aria-label="Archivos adjuntos"></div>'+
@@ -2014,7 +2014,7 @@ function openChat(){
   $("#ch-file").onchange=e=>{addAtt(e.target.files);e.target.value="";};
   if(CHATT.tid!==T.id){CHATT.items.forEach(a=>a.url&&URL.revokeObjectURL(a.url));CHATT={tid:T.id,items:[]};}
   renderAtt();
-  renderChatMsgs();
+  renderChatMsgs(); Backend.loadQuota();
   if(matchMedia("(hover:hover) and (pointer:fine)").matches)$("#ch-in").focus();
 }
 function closeChat(){
@@ -2097,7 +2097,7 @@ async function sendChat(){
     (A.images.length||A.docs.length?'- Si un adjunto es una reserva, entrada, vuelo, tren o tour con fecha, ponlo en el día de esa fecha con su hora (convierte la fecha al número de día) y anota en "consejo" lo útil (número de reserva, punto de encuentro, qué llevar). Si la fecha cae fuera del viaje, dilo en "respuesta" y no lo agregues.\n- Si una foto muestra un lugar, identifícalo y úsalo; si no lo reconoces con seguridad, dilo y pregunta.\n- Si mandan adjuntos sin decir qué hacer, agrega al viaje lo que muestran cuando sea claro; si no, pregunta.\n':'')+
     '- Español neutro, trato '+trato(m)+'.';
   try{
-    const r=await SAMPLER.json(prompt,A.images.length?{modelTier:"complex",images:A.images,cache:false}:{modelTier:"complex"});
+    const r=await SAMPLER.json(prompt,A.images.length?{modelTier:"complex",images:A.images,cache:false,search:true}:{modelTier:"complex",search:true});
     if(!T||T.id!==tid)return;
     if(pend.length){const ids=await upl.catch(()=>[]);const u0=Object.assign({},T.CHAT[uid]||{role:"user",text:text.slice(0,2000),at:Date.now()});
       u0.att=A.saved.map((a,i)=>Object.assign({n:a.n,k:a.k},ids[i]?{id:ids[i]}:{}));
@@ -2114,7 +2114,7 @@ async function sendChat(){
     if(T&&T.id===tid){delete T.CHAT[uid];del("trips/"+tid+"/chat/"+uid);}
     const t2=$("#ch-in"); if(t2&&!t2.value)t2.value=text;
     if(pend.length&&CHATT.tid===tid&&!CHATT.items.length){CHATT.items=pend.map(a=>Object.assign({},a,{url:a.file.type.startsWith("image/")?URL.createObjectURL(a.file):""}));renderAtt();}
-    say(e&&(e.code==="image_rejected"||e.code==="images_unavailable")?"La IA no pudo ver alguna de las fotos. Quítenla o prueben con otra.":e&&e.code==="prompt_too_large"?"Los documentos son demasiado largos. Prueben con menos archivos o solo las páginas importantes.":e&&e.code==="rate_limited"?"Demasiadas consultas seguidas. Esperen un momento y vuelvan a enviar.":e&&(e.code==="not_granted"||e.code==="sampling_disabled")?"La app no tiene permiso para consultar a la IA. Vuelvan a enviar y acepten el permiso.":"No se pudo hacer el cambio. Vuelvan a enviar.");
+    say(Backend.aiErr(e&&e.code)||(e&&(e.code==="image_rejected"||e.code==="images_unavailable")?"La IA no pudo ver alguna de las fotos. Quítenla o prueben con otra.":e&&e.code==="prompt_too_large"?"Los documentos son demasiado largos. Prueben con menos archivos o solo las páginas importantes.":e&&e.code==="rate_limited"?"Demasiadas consultas seguidas. Esperen un momento y vuelvan a enviar.":e&&(e.code==="not_granted"||e.code==="sampling_disabled")?"La app no tiene permiso para consultar a la IA. Vuelvan a enviar y acepten el permiso.":"No se pudo hacer el cambio. Vuelvan a enviar."));
   }finally{
     CHBUSY=false; const ab=$("#ch-attbtn"); if(ab)ab.disabled=false;
     if(T&&T.id===tid){buildDays();rebuildExtras();updateCountsCache();renderTabs();renderCur(false);renderChatMsgs();}
@@ -2325,7 +2325,7 @@ function openAsk(){
   if(!T)return; const box=$("#asksheet"); box.hidden=false; document.body.style.overflow="hidden";
   const dl=cur>=0&&DAYS[cur]?DAYS[cur]:null, must=dl&&dl.must&&dl.must[0];
   box.innerHTML='<div class="sheet chsheet" role="dialog" aria-modal="true" aria-labelledby="ak-t"><div class="sheethead"><h2 id="ak-t">Preguntar a la IA</h2><button type="button" class="btn ghost" id="ak-close">Cerrar</button></div>'+
-    '<div class="chscroll" id="ak-scroll"><p class="chlead">Pregunten lo que quieran sobre el viaje: entradas, horarios, costumbres, qué comer, cómo moverse, cuánto cuesta. La IA conoce su itinerario y responde con lo que sabe, sin buscar en internet: los precios y horarios conviene confirmarlos. Para cambiar el itinerario usen «Pedir cambios».</p>'+
+    '<div class="chscroll" id="ak-scroll"><p class="chlead">Pregunten lo que quieran sobre el viaje: entradas, horarios, costumbres, qué comer, cómo moverse, cuánto cuesta. La IA conoce su itinerario y, cuando hace falta, busca en Google: igual conviene confirmar precios y horarios en la web oficial. Para cambiar el itinerario usen «Pedir cambios».</p><p class="hint aiq" id="ak-q"></p>'+
     '<div class="chmsgs" id="ak-msgs" aria-live="polite"></div><div class="chsug" id="ak-sug"></div>'+
     '<p class="chnote" id="ak-msg" aria-live="polite"></p><p class="chpart" id="ak-part"></p></div>'+
     '<div class="chcomp"><button type="button" class="micbtn small" id="ak-mic" aria-label="Grabar con la voz"'+(DICT?'':' hidden')+'>'+IC_MIC+'</button>'+
@@ -2336,7 +2336,7 @@ function openAsk(){
   $("#ak-send").onclick=()=>{if(ASKBUSY){if(ASKCTL)ASKCTL.abort();}else sendAsk();};
   $("#ak-in").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing&&matchMedia("(hover:hover) and (pointer:fine)").matches){e.preventDefault();sendAsk();}});
   const mic=$("#ak-mic"); if(mic)mic.onclick=()=>startDict(askTarget());
-  renderAskMsgs();
+  renderAskMsgs(); Backend.loadQuota();
   if(matchMedia("(hover:hover) and (pointer:fine)").matches)$("#ak-in").focus();
 }
 function closeAsk(){
@@ -2418,7 +2418,7 @@ async function sendAsk(){
   const live=()=>{paint=0;const el=$("#ak-live");if(!el){renderAskMsgs();return;}if(el.classList.contains("think")){el.className="cm a md";}el.innerHTML=askFmt(ASKSTREAM);askBottom(false);};
   let text="", failed=null;
   try{
-    const r=await SAMPLER(prompt,{modelTier:"complex",cache:false,signal:ASKCTL.signal,onText:({text:tx})=>{ASKSTREAM=tx;if(!paint)paint=requestAnimationFrame(live);}});
+    const r=await SAMPLER(prompt,{modelTier:"complex",cache:false,search:true,signal:ASKCTL.signal,onText:({text:tx})=>{ASKSTREAM=tx;if(!paint)paint=requestAnimationFrame(live);}});
     text=(r&&r.text)||ASKSTREAM;
   }catch(e){
     text=(e&&e.text)||"";
@@ -2430,7 +2430,7 @@ async function sendAsk(){
     if(text.trim()){const aid="q"+Date.now().toString(36)+Math.random().toString(36).slice(2,5);T.ASK[aid]={role:"ai",text:text.slice(0,8000),at:Date.now()};put("trips/"+tid+"/preguntas/"+aid,T.ASK[aid]);}
     else if(failed){delete T.ASK[uid];del("trips/"+tid+"/preguntas/"+uid);const t2=$("#ak-in");if(t2&&!t2.value)t2.value=q;}
     renderAskMsgs();
-    if(failed)say(failed==="rate_limited"?"Demasiadas consultas seguidas. Esperen un momento y vuelvan a preguntar.":failed==="not_granted"||failed==="sampling_disabled"?"La app no tiene permiso para consultar a la IA. Vuelvan a preguntar y acepten el permiso.":failed==="prompt_too_large"?"El viaje tiene demasiados datos para esta pregunta. Prueben borrar la conversación y preguntar de nuevo.":"No se pudo responder. Vuelvan a preguntar.");
+    if(failed)say(Backend.aiErr(failed)||(failed==="rate_limited"?"Demasiadas consultas seguidas. Esperen un momento y vuelvan a preguntar.":failed==="not_granted"||failed==="sampling_disabled"?"La app no tiene permiso para consultar a la IA. Vuelvan a preguntar y acepten el permiso.":failed==="prompt_too_large"?"El viaje tiene demasiados datos para esta pregunta. Prueben borrar la conversación y preguntar de nuevo.":"No se pudo responder. Vuelvan a preguntar."));
   }
 }
 

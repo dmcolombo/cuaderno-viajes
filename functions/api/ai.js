@@ -7,6 +7,7 @@
 //   GEMINI_MODEL     (opcional) modelo principal, por defecto "gemini-flash-latest"
 //   GEMINI_FALLBACK  (opcional) modelo de reserva, por defecto "gemini-flash-lite-latest"
 //   AI_DAILY_LIMIT   (opcional) consultas por usuario y día, por defecto 100
+// Con {search:true} la consulta usa la búsqueda de Google de Gemini; si esa cuota se agotó, responde sin buscar.
 import { SUPABASE_URL, SUPABASE_KEY } from "../../shared/config.js";
 
 const json = (status, obj) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json; charset=utf-8" } });
@@ -34,33 +35,42 @@ export async function onRequestPost({ request, env }) {
   const left = await q.json();
   if (typeof left !== "number" || left < 0) return json(429, { code: "daily_limit", limit: lim });
 
-  const payload = {
-    contents: [{ role: "user", parts: [{ text: prompt }, ...images.map(i => ({ inline_data: { mime_type: i.mime, data: i.data } }))] }],
-    generationConfig: Object.assign({ temperature: 0.7, maxOutputTokens: 32768 }, body.json ? { responseMimeType: "application/json" } : {})
-  };
+  const contents = [{ role: "user", parts: [{ text: prompt }, ...images.map(i => ({ inline_data: { mime_type: i.mime, data: i.data } }))] }];
+  const mk = search => ({
+    contents,
+    generationConfig: Object.assign({ temperature: 0.7, maxOutputTokens: 32768 }, body.json && !search ? { responseMimeType: "application/json" } : {}),
+    ...(search ? { tools: [{ google_search: {} }] } : {})
+  });
   const models = [env.GEMINI_MODEL || "gemini-flash-latest", env.GEMINI_FALLBACK || "gemini-flash-lite-latest"];
-  let res = null, lastStatus = 0, lastText = "";
-  for (const m of models) {
+  // primero con búsqueda (si se pidió); si falla por cupo o por no admitirla, sin búsqueda
+  const plan = [];
+  for (const m of models) { if (body.search) plan.push([m, true]); plan.push([m, false]); }
+  let res = null, lastStatus = 0, lastText = "", searched = false;
+  for (const [m, search] of plan) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(m) + ":" + (body.stream ? "streamGenerateContent?alt=sse" : "generateContent");
-      res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body: JSON.stringify(payload) });
+      res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body: JSON.stringify(mk(search)) });
       if (res.ok) break;
       lastStatus = res.status; lastText = (await res.text()).slice(0, 400); res = null;
       if (lastStatus === 503 || lastStatus === 500) { await new Promise(r => setTimeout(r, 1500)); continue; }
-      break; // 429, 404, 400: probar con el modelo de reserva
+      break; // 429, 404, 400: probar sin búsqueda o con el modelo de reserva
     }
-    if (res) break;
+    if (res) { searched = search; break; }
   }
   if (!res) {
-    if (lastStatus === 429) return json(429, { code: "rate_limited", message: "Gemini está al límite de consultas por minuto o por día." });
+    if (lastStatus === 429) return json(429, { code: "rate_limited", left, limit: lim, message: "Gemini está al límite de consultas por minuto o por día." });
     if (lastStatus === 400 && /image|inline/i.test(lastText)) return json(400, { code: "image_rejected" });
     return json(502, { code: "upstream_error", message: "Gemini respondió " + lastStatus + ": " + lastText });
   }
 
+  // fuentes de la búsqueda (solo en texto libre: en JSON romperían el formato)
+  const srcs = new Map();
+  const grab = j => { const c = j.candidates && j.candidates[0]; const g = c && c.groundingMetadata; ((g && g.groundingChunks) || []).forEach(x => { if (x.web && x.web.uri && srcs.size < 5) srcs.set(x.web.uri, (x.web.title || "").trim()); }); };
+  const srcText = () => srcs.size && !body.json ? "\n\nFuentes: " + [...srcs.values()].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" · ") : "";
   const pick = j => ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).filter(p => !p.thought).map(p => p.text || "").join("");
   if (!body.stream) {
-    const j = await res.json();
-    return json(200, { text: pick(j), left });
+    const j = await res.json(); grab(j);
+    return json(200, { text: pick(j) + srcText(), left, limit: lim, searched });
   }
   // streaming: paso de SSE de Gemini a texto plano
   const { readable, writable } = new TransformStream();
@@ -75,13 +85,17 @@ export async function onRequestPost({ request, env }) {
         while ((i = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
           if (!line.startsWith("data:")) continue;
-          try { const t = pick(JSON.parse(line.slice(5))); if (t) await w.write(enc.encode(t)); } catch (e) {}
+          try { const j = JSON.parse(line.slice(5)); grab(j); const t = pick(j); if (t) await w.write(enc.encode(t)); } catch (e) {}
         }
       }
+      const st = srcText(); if (st) await w.write(enc.encode(st));
     } catch (e) {}
     try { await w.close(); } catch (e) {}
   })();
-  return new Response(readable, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-ai-left": String(left) } });
+  return new Response(readable, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-ai-left": String(left), "x-ai-limit": String(lim), "x-ai-searched": searched ? "1" : "0" } });
 }
+
+// cupo diario configurado (para mostrarlo en la app)
+export const onRequestGet = ({ env }) => json(200, { limit: Math.max(1, parseInt(env.AI_DAILY_LIMIT || "100", 10) || 100), search: !!env.GEMINI_API_KEY });
 
 export const onRequest = () => json(405, { code: "method_not_allowed" });

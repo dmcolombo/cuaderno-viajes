@@ -191,8 +191,36 @@ function fileURL(id){
 }
 
 /* ---------------- IA (Gemini a través de /api/ai) ---------------- */
-let LAST_LIMIT = null;
-function dailyMsg(){ return "Llegaron al límite diario de consultas a la IA" + (LAST_LIMIT ? " ("+LAST_LIMIT+")" : "") + ". Se renueva mañana; mientras tanto pueden seguir usando todo lo demás."; }
+let LAST_LIMIT = null, LAST_LEFT = null;
+// el cupo se renueva a la medianoche del Pacífico (como el de Gemini): hora local de ese momento
+function resetTime(){
+  const now = new Date(), la = new Date(now.toLocaleString("en-US", {timeZone:"America/Los_Angeles"}));
+  const next = new Date(now.getTime() + ((24*3600e3) - ((la.getHours()*3600 + la.getMinutes()*60 + la.getSeconds())*1000)));
+  return next.toLocaleTimeString("es-ES", {hour:"2-digit", minute:"2-digit"});
+}
+function dailyMsg(){ return "Llegaron a su límite de " + (LAST_LIMIT || "") + " consultas a la IA por hoy. Se renueva a las " + resetTime() + " (su hora). Mientras tanto pueden seguir usando todo lo demás."; }
+function busyMsg(){ return "La IA de la app está saturada: el plan gratuito de Gemini lo comparten todos los usuarios y tiene un cupo por minuto y por día. Prueben en un par de minutos. Si sigue igual, el cupo se renueva a las " + resetTime() + " (su hora)."; }
+function aiErr(code){ return code === "daily_limit" ? dailyMsg() : code === "rate_limited" ? busyMsg() : ""; }
+function quotaText(){
+  if(LAST_LIMIT == null) return "";
+  const left = LAST_LEFT == null ? LAST_LIMIT : Math.max(0, LAST_LEFT);
+  return left <= 0 ? "No les quedan consultas a la IA por hoy. Se renuevan a las " + resetTime() + "."
+    : "Les quedan " + left + " de " + LAST_LIMIT + " consultas a la IA por hoy (se renuevan a las " + resetTime() + ").";
+}
+function showQuota(){ const t = quotaText(); document.querySelectorAll(".aiq").forEach(el => { el.textContent = t; el.classList.toggle("warn", LAST_LEFT != null && LAST_LEFT <= 0); }); }
+let quotaLoaded = null;
+function loadQuota(){
+  if(PUBTOK || !ME) return Promise.resolve();
+  if(!quotaLoaded) quotaLoaded = (async () => {
+    try{
+      const g = await fetch(CFG.aiEndpoint || "/api/ai", {method:"GET"}); const j = await g.json(); if(j && j.limit) LAST_LIMIT = j.limit;
+      const day = new Date().toLocaleDateString("en-CA", {timeZone:"America/Los_Angeles"});
+      const {data} = await sb.from("ai_usage").select("n").eq("day", day).eq("user_id", ME.id).maybeSingle();
+      if(LAST_LIMIT != null) LAST_LEFT = LAST_LIMIT - ((data && data.n) || 0);
+    }catch(e){ quotaLoaded = null; }
+  })();
+  return quotaLoaded.then(showQuota);
+}
 const b64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(blob); });
 async function aiFetch(body, signal){
   const {data} = await sb.auth.getSession();
@@ -202,9 +230,13 @@ async function aiFetch(body, signal){
   try{
     res = await fetch(CFG.aiEndpoint || "/api/ai", {method:"POST", headers:{"content-type":"application/json", authorization:"Bearer "+tok}, body:JSON.stringify(body), signal});
   }catch(e){ if(e && e.name === "AbortError") throw err("cancelled"); throw err("upstream_error"); }
+  const hl = res.headers.get("x-ai-limit"), hr = res.headers.get("x-ai-left");
+  if(hl) LAST_LIMIT = +hl; if(hr != null && hr !== "") LAST_LEFT = +hr;
   if(!res.ok){
     let j = {}; try{ j = await res.json(); }catch(e){}
     if(j.limit) LAST_LIMIT = j.limit;
+    if(j.code === "daily_limit") LAST_LEFT = 0; else if(typeof j.left === "number") LAST_LEFT = j.left;
+    showQuota();
     const code = j.code || (res.status === 429 ? "rate_limited" : res.status === 401 ? "not_granted" : "upstream_error");
     if(code === "daily_limit") toastMsg(dailyMsg());
     throw err(code, {message:j.message});
@@ -230,9 +262,9 @@ function parseJSON(t){
 // SAMPLER(prompt, {onText, signal, images}) → {text}; SAMPLER.json(prompt, opts) → objeto
 async function SAMPLER(prompt, o){
   o = o || {};
-  const body = {prompt:String(prompt), images: await packImages(o.images), stream: !!o.onText, tier: o.modelTier || "default"};
-  const res = await aiFetch(body, o.signal);
-  if(!o.onText){ const j = await res.json(); return {text: j.text || ""}; }
+  const body = {prompt:String(prompt), images: await packImages(o.images), stream: !!o.onText, tier: o.modelTier || "default", search: !!o.search};
+  const res = await aiFetch(body, o.signal); showQuota();
+  if(!o.onText){ const j = await res.json(); if(j.limit) LAST_LIMIT = j.limit; if(typeof j.left === "number") LAST_LEFT = j.left; showQuota(); return {text: j.text || ""}; }
   const rd = res.body.getReader(), dec = new TextDecoder(); let text = "";
   try{
     for(;;){ const {done, value} = await rd.read(); if(done) break; text += dec.decode(value, {stream:true}); try{ o.onText({text}); }catch(e){} }
@@ -241,10 +273,11 @@ async function SAMPLER(prompt, o){
 }
 SAMPLER.json = async (prompt, o) => {
   o = o || {};
-  const body = {prompt:String(prompt), images: await packImages(o.images), json:true, tier: o.modelTier || "default"};
+  const body = {prompt:String(prompt), images: await packImages(o.images), json:true, tier: o.modelTier || "default", search: !!o.search};
   for(let i = 0; i < 2; i++){
     const res = await aiFetch(body, o.signal);
     const j = await res.json();
+    if(j.limit) LAST_LIMIT = j.limit; if(typeof j.left === "number") LAST_LEFT = j.left; showQuota();
     try{ return parseJSON(j.text); }catch(e){ if(i) throw e; }
   }
 };
@@ -557,7 +590,7 @@ async function start(){
 }
 
 window.Backend = {
-  start, fileURL, dailyMsg, tileLayer, tiles: CFG.tiles !== false,
+  start, fileURL, dailyMsg, aiErr, loadQuota, showQuota, tileLayer, tiles: CFG.tiles !== false,
   role: id => ROLES[id] || null,
   renderShare: renderShareSheet, leave,
   sb
