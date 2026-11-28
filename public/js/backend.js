@@ -371,6 +371,29 @@ function afterOpen(id){
 const ROLE_TXT = {owner:"Dueño", editor:"Puede editar", viewer:"Solo lectura"};
 const PUBLINK = {};   // viaje -> clave del enlace público (null si no hay)
 function pubURL(tok){ return location.origin + location.pathname + "?ver=" + tok; }
+/* invitación por email: se escribe desde el correo de quien comparte (gratis, sin límites del servidor) */
+function inviteText(mail){
+  const m = (T && T.meta) || {}, who = (ME && (ME.name || ME.email)) || "Alguien";
+  const url = location.origin + location.pathname + "?invita=" + encodeURIComponent(mail) + "#" + T.id;
+  return {
+    subject: who + " te invitó a «" + (m.destination || "un viaje") + "» en el Cuaderno de viajes",
+    body: "¡Hola!\n\n" + who + " te invitó a su viaje «" + (m.destination || "") + "» en el Cuaderno de viajes: el itinerario día por día, los mapas, las fotos y las tareas.\n\n" +
+      "Creá tu cuenta gratis con este mismo email (" + mail + ") en este enlace:\n" + url + "\n\nApenas entres, el viaje ya va a estar en tu lista."
+  };
+}
+function inviteButtons(mail, small){
+  return '<button type="button" class="btn'+(small?' ghost':' primary')+' sh-inv" data-e="'+escH(mail)+'">'+(small?'Reenviar email':'Enviar email de invitación')+'</button>'+
+    (small ? '' : '<button type="button" class="btn ghost sh-invcopy" data-e="'+escH(mail)+'">Copiar invitación</button>');
+}
+function wireInvite(root){
+  if(!root) return;
+  root.querySelectorAll(".sh-inv").forEach(b => b.onclick = () => { const x = inviteText(b.dataset.e); location.href = "mailto:" + encodeURIComponent(b.dataset.e) + "?subject=" + encodeURIComponent(x.subject) + "&body=" + encodeURIComponent(x.body); });
+  root.querySelectorAll(".sh-invcopy").forEach(b => b.onclick = async () => {
+    const x = inviteText(b.dataset.e), t = x.subject + "\n\n" + x.body;
+    if(navigator.share){ try{ await navigator.share({title:x.subject, text:x.body}); }catch(e){} return; }
+    try{ await navigator.clipboard.writeText(t); toastMsg("Invitación copiada."); }catch(e){ prompt("Copien la invitación:", t); }
+  });
+}
 function tripLink(id){ return location.origin + location.pathname + "#" + id; }
 function renderShareSheet(){
   const box = qs("#sharesheet"); if(box.hidden || !T) return;
@@ -382,11 +405,11 @@ function renderShareSheet(){
     const me = ME && r.user_id === ME.id, nm = r.pending ? r.email : (r.name || r.email);
     let act = "";
     if(owner && !me && !r.pending) act = '<select class="sh-role" data-u="'+escH(r.user_id)+'" aria-label="Permiso de '+escH(nm)+'"><option value="editor"'+(r.role==="editor"?" selected":"")+'>Puede editar</option><option value="viewer"'+(r.role==="viewer"?" selected":"")+'>Solo lectura</option></select> <button type="button" class="btn ghost sh-rm" data-u="'+escH(r.user_id)+'">Quitar</button>';
-    else if(owner && r.pending) act = '<button type="button" class="btn ghost sh-cancel" data-e="'+escH(r.email)+'">Cancelar</button>';
-    return '<li><span>'+escH(nm)+(me?' <small>(ustedes)</small>':'')+'<br><small>'+(r.pending?'Invitación pendiente: entra cuando cree su cuenta con este email · '+ROLE_TXT[r.role]:escH(r.email)+' · '+ROLE_TXT[r.role])+'</small></span><span class="irow">'+act+'</span></li>';
+    else if(owner && r.pending) act = inviteButtons(r.email, true) + '<button type="button" class="btn ghost sh-cancel" data-e="'+escH(r.email)+'">Cancelar</button>';
+    return '<li><span>'+escH(nm)+(me?' <small>(ustedes)</small>':'')+'<br><small>'+(r.pending?'Invitación pendiente: el viaje aparece en su lista cuando cree su cuenta con este email · '+ROLE_TXT[r.role]:escH(r.email)+' · '+ROLE_TXT[r.role])+'</small></span><span class="irow">'+act+'</span></li>';
   }).join("") + '</ul>';
   if(owner){
-    h += '<form class="exopt" id="sh-form"><h3>Invitar a alguien</h3><p class="hint">Escriban el email con el que esa persona se registró en el Cuaderno. Si todavía no tiene cuenta, que se registre primero.</p>'+
+    h += '<form class="exopt" id="sh-form"><h3>Invitar a alguien</h3><p class="hint">Escriban su email. Si ya tiene cuenta en el Cuaderno, ve el viaje enseguida; si no, queda invitada y lo ve apenas se registre con ese email.</p>'+
       '<input type="email" id="sh-mail" required placeholder="nombre@email.com" autocomplete="email" style="font-family:var(--display);font-size:16px;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);width:100%;box-sizing:border-box">'+
       '<div class="irow"><select id="sh-r" style="font-family:var(--display);font-size:15px;padding:7px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)"><option value="editor">Puede editar</option><option value="viewer">Solo lectura</option></select><button type="submit" class="btn primary">Invitar</button></div><p class="hint" id="sh-msg" aria-live="polite"></p></form>';
   }
@@ -424,14 +447,18 @@ function renderShareSheet(){
     e.preventDefault(); const msg = qs("#sh-msg"), mail = qs("#sh-mail").value.trim(), r = qs("#sh-r").value;
     msg.textContent = "Invitando…";
     const {data, error} = await sb.rpc("share_trip", {t:T.id, mail, r});
-    if(error){ msg.textContent = /propio/.test(error.message) ? "Ese es su propio email." : /sin_cuenta/.test(error.message) ? "No hay ninguna cuenta con ese email. Pídanle que se registre en el Cuaderno con ese mismo email y vuelvan a invitarla." : /email/.test(error.message) ? "Revisen el email." : "No se pudo invitar. Prueben de nuevo."; return; }
-    if(data !== "added"){ await sb.rpc("cancel_invite", {t:T.id, mail}); msg.textContent = "No hay ninguna cuenta con ese email. Pídanle que se registre en el Cuaderno con ese mismo email y vuelvan a invitarla."; return; }
-    msg.textContent = "Listo: ya ve el viaje en su lista. Mándenle el enlace si quieren.";
+    if(error){ msg.textContent = /propio/.test(error.message) ? "Ese es su propio email." : /sin_cuenta/.test(error.message) ? "Falta un paso en Supabase para invitar a emails sin cuenta." : /email/.test(error.message) ? "Revisen el email." : "No se pudo invitar. Prueben de nuevo."; return; }
     qs("#sh-mail").value = "";
-    PEOPLE_ROWS = await loadPeople(T.id); const keep = msg.textContent; renderShareSheet(); const m2 = qs("#sh-msg"); if(m2) m2.textContent = keep;
+    PEOPLE_ROWS = await loadPeople(T.id); renderShareSheet();
+    const m2 = qs("#sh-msg"); if(!m2) return;
+    if(data === "added"){ m2.innerHTML = "<b>Ya tiene cuenta</b>: el viaje ya aparece en su lista."; return; }
+    m2.innerHTML = "<b>Todavía no tiene cuenta.</b> Quedó invitada: cuando se registre con <b>"+escH(mail)+"</b>, el viaje aparece en su lista. Mándenle la invitación por email:";
+    m2.insertAdjacentHTML("afterend", '<div class="irow" id="sh-invnow">'+inviteButtons(mail)+'</div>');
+    wireInvite(qs("#sh-invnow"));
   };
   box.querySelectorAll(".sh-role").forEach(s => s.onchange = async () => { const {error} = await sb.rpc("set_member_role", {t:T.id, u:s.dataset.u, r:s.value}); if(error) toastMsg("No se pudo cambiar el permiso."); PEOPLE_ROWS = await loadPeople(T.id); renderShareSheet(); });
   box.querySelectorAll(".sh-rm").forEach(b => b.onclick = async () => { if(!b.dataset.arm){ b.dataset.arm = "1"; b.textContent = "¿Seguro?"; return; } const {error} = await sb.rpc("remove_member", {t:T.id, u:b.dataset.u}); if(error) toastMsg("No se pudo quitar."); PEOPLE_ROWS = await loadPeople(T.id); renderShareSheet(); });
+  wireInvite(box);
   box.querySelectorAll(".sh-cancel").forEach(b => b.onclick = async () => { await sb.rpc("cancel_invite", {t:T.id, mail:b.dataset.e}); PEOPLE_ROWS = await loadPeople(T.id); renderShareSheet(); });
 }
 async function leave(t){ const {error} = await sb.rpc("remove_member", {t, u:ME.id}); if(error) throw error; delete ROLES[t]; }
@@ -481,13 +508,17 @@ function authHTML(mode){
   else if(mode !== "newpass") h += '<button type="button" class="back" data-m="login">Ya tengo cuenta: entrar</button>';
   return h + '</div></div>';
 }
+const INVITA = (() => { try{ const v = new URLSearchParams(location.search).get("invita"); return v && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) ? v : ""; }catch(e){ return ""; } })();
 function showAuth(mode){
+  if(mode === "login" && INVITA && !showAuth.inv){ showAuth.inv = true; mode = "signup"; }
   let box = qs("#auth");
   if(!box){ box = document.createElement("div"); box.id = "auth"; document.body.appendChild(box); }
   box.hidden = false; box.innerHTML = authHTML(mode);
   box.querySelectorAll("[data-m]").forEach(b => b.onclick = () => showAuth(b.dataset.m));
   if(qs("#au-cancel")) qs("#au-cancel").onclick = hideAuth;
   const f = qs("#au-form"), e = qs("#au-err");
+  if(INVITA && qs("#au-mail") && !qs("#au-mail").value) qs("#au-mail").value = INVITA;
+  if(INVITA && mode === "signup" && !qs("#au-invmsg")) f.insertAdjacentHTML("beforebegin", '<p class="hint" id="au-invmsg">Los invitaron a un viaje. Creen su cuenta con este email y lo van a ver en su lista. Si ya tienen cuenta, toquen «Ya tengo cuenta: entrar».</p>');
   f.onsubmit = async ev => {
     ev.preventDefault(); e.textContent = ""; const btn = f.querySelector("button[type=submit]"); btn.disabled = true;
     const mail = qs("#au-mail") && qs("#au-mail").value.trim(), pass = qs("#au-pass") && qs("#au-pass").value;
