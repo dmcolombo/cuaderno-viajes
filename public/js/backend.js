@@ -241,6 +241,7 @@ async function aiFetch(body, signal){
     await new Promise(r => setTimeout(r, 1500));
   }
   const hl = res.headers.get("x-ai-limit"), hr = res.headers.get("x-ai-left");
+  if(res.headers.get("x-ai-ms")) console.info("IA: Gemini empezó a responder en", res.headers.get("x-ai-ms"), "ms", res.headers.get("x-ai-searched") === "1" ? "(con búsqueda)" : "");
   if(hl) LAST_LIMIT = +hl; if(hr != null && hr !== "") LAST_LEFT = +hr;
   if(!res.ok){
     let j = {}; try{ j = await res.json(); }catch(e){}

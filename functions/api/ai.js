@@ -11,7 +11,7 @@
 // Con {search:true} la consulta usa la búsqueda de Google de Gemini; si esa cuota se agotó, responde sin buscar.
 import { SUPABASE_URL, SUPABASE_KEY } from "../../shared/config.js";
 
-const CORS = { "access-control-allow-origin": "https://dmcolombo.github.io", "access-control-allow-headers": "authorization, apikey, content-type", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-expose-headers": "x-ai-left, x-ai-limit, x-ai-searched", vary: "origin" };
+const CORS = { "access-control-allow-origin": "https://dmcolombo.github.io", "access-control-allow-headers": "authorization, apikey, content-type", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-expose-headers": "x-ai-left, x-ai-limit, x-ai-searched, x-ai-ms", vary: "origin" };
 const json = (status, obj) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json; charset=utf-8", ...CORS } });
 
 export async function onRequestPost({ request, env }) {
@@ -27,15 +27,22 @@ export async function onRequestPost({ request, env }) {
 
   // cupo diario por usuario (también valida la sesión)
   const lim = Math.max(1, parseInt(env.AI_DAILY_LIMIT || "100", 10) || 100);
-  const q = await fetch(SUPABASE_URL + "/rest/v1/rpc/ai_take", {
+  // se consulta el cupo a la vez que se llama a Gemini (para no sumar esperas); se comprueba antes de responder
+  const t0 = Date.now();
+  const quota = fetch(SUPABASE_URL + "/rest/v1/rpc/ai_take", {
     method: "POST",
     headers: { apikey: SUPABASE_KEY, authorization: auth, "content-type": "application/json" },
     body: JSON.stringify({ lim })
-  });
-  if (q.status === 401 || q.status === 403) return json(401, { code: "not_granted" });
-  if (!q.ok) return json(502, { code: "upstream_error", message: "No se pudo verificar el cupo." });
-  const left = await q.json();
-  if (typeof left !== "number" || left < 0) return json(429, { code: "daily_limit", limit: lim });
+  }).then(async q => {
+    if (q.status === 401 || q.status === 403) return { err: json(401, { code: "not_granted" }) };
+    if (!q.ok) return { err: json(502, { code: "upstream_error", message: "No se pudo verificar el cupo." }) };
+    const left = await q.json();
+    if (typeof left !== "number" || left < 0) return { err: json(429, { code: "daily_limit", limit: lim }) };
+    return { left };
+  }).catch(() => ({ err: json(502, { code: "upstream_error", message: "No se pudo verificar el cupo." }) }));
+  // sesión inválida o sin cupo: se sabe enseguida y no se llama a Gemini
+  const early = await Promise.race([quota, new Promise(r => setTimeout(() => r(null), 400))]);
+  if (early && early.err) return early.err;
 
   const contents = [{ role: "user", parts: [{ text: prompt }, ...images.map(i => ({ inline_data: { mime_type: i.mime, data: i.data } }))] }];
   // Gemini 2.5 «piensa» antes de responder y eso tarda varios segundos: para charlar no piensa, para cambios piensa poco
@@ -50,7 +57,9 @@ export async function onRequestPost({ request, env }) {
   const plan = [];
   // La búsqueda de Google gratis solo existe en Gemini 2.5 (500 consultas por día, compartidas entre Flash y Flash-Lite);
   // en Gemini 3 no está en el plan gratuito. Por eso las consultas con búsqueda van a 2.5 y, si se agota, sin búsqueda.
-  if (body.search) for (const m of [env.GEMINI_SEARCH_MODEL || "gemini-2.5-flash", "gemini-2.5-flash-lite"]) plan.push([m, true]);
+  // para charlar (texto que va apareciendo) primero Flash-Lite, que empieza a escribir mucho antes; para cambios, Flash
+  const sm = body.stream ? ["gemini-2.5-flash-lite", "gemini-2.5-flash"] : [env.GEMINI_SEARCH_MODEL || "gemini-2.5-flash", "gemini-2.5-flash-lite"];
+  if (body.search) for (const m of sm) plan.push([m, true]);
   for (const m of models) plan.push([m, false]);
   let res = null, lastStatus = 0, lastText = "", searched = false;
   for (const [m, search] of plan) {
@@ -64,6 +73,9 @@ export async function onRequestPost({ request, env }) {
     }
     if (res) { searched = search; break; }
   }
+  const qr = await quota;
+  if (qr.err) { try { if (res) res.body.cancel(); } catch (e) {} return qr.err; }
+  const left = qr.left, tg = Date.now() - t0;
   if (!res) {
     if (lastStatus === 429) return json(429, { code: "rate_limited", left, limit: lim, message: "Gemini está al límite de consultas por minuto o por día." });
     if (lastStatus === 400 && /image|inline/i.test(lastText)) return json(400, { code: "image_rejected" });
@@ -99,7 +111,7 @@ export async function onRequestPost({ request, env }) {
     } catch (e) {}
     try { await w.close(); } catch (e) {}
   })();
-  return new Response(readable, { headers: { ...CORS, "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-ai-left": String(left), "x-ai-limit": String(lim), "x-ai-searched": searched ? "1" : "0" } });
+  return new Response(readable, { headers: { ...CORS, "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-ai-left": String(left), "x-ai-limit": String(lim), "x-ai-searched": searched ? "1" : "0", "x-ai-ms": String(tg) } });
 }
 
 // cupo diario configurado (para mostrarlo en la app)
