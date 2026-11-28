@@ -7,6 +7,7 @@
 //   GEMINI_MODEL     (opcional) modelo principal, por defecto "gemini-flash-latest"
 //   GEMINI_FALLBACK  (opcional) modelo de reserva, por defecto "gemini-flash-lite-latest"
 //   AI_DAILY_LIMIT   (opcional) consultas por usuario y día, por defecto 100
+//   GEMINI_SEARCH_MODEL (opcional) modelo para las consultas con búsqueda, por defecto "gemini-2.5-flash"
 // Con {search:true} la consulta usa la búsqueda de Google de Gemini; si esa cuota se agotó, responde sin buscar.
 import { SUPABASE_URL, SUPABASE_KEY } from "../../shared/config.js";
 
@@ -44,7 +45,10 @@ export async function onRequestPost({ request, env }) {
   const models = [env.GEMINI_MODEL || "gemini-flash-latest", env.GEMINI_FALLBACK || "gemini-flash-lite-latest"];
   // primero con búsqueda (si se pidió); si falla por cupo o por no admitirla, sin búsqueda
   const plan = [];
-  for (const m of models) { if (body.search) plan.push([m, true]); plan.push([m, false]); }
+  // La búsqueda de Google gratis solo existe en Gemini 2.5 (500 consultas por día, compartidas entre Flash y Flash-Lite);
+  // en Gemini 3 no está en el plan gratuito. Por eso las consultas con búsqueda van a 2.5 y, si se agota, sin búsqueda.
+  if (body.search) for (const m of [env.GEMINI_SEARCH_MODEL || "gemini-2.5-flash", "gemini-2.5-flash-lite"]) plan.push([m, true]);
+  for (const m of models) plan.push([m, false]);
   let res = null, lastStatus = 0, lastText = "", searched = false;
   for (const [m, search] of plan) {
     for (let attempt = 0; attempt < 2; attempt++) {
