@@ -10,6 +10,9 @@
 (function(){
 "use strict";
 const CFG = window.CUADERNO_CONFIG || {};
+// capturar antes de que supabase limpie la URL
+const RECOVERY = /type=recovery/.test(location.hash);
+const LINKERR = /error_code=([a-z_]+)/.exec(location.hash);
 const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 let ME = null;            // {id,email,name}
 const ROLES = {};         // tripId -> owner | editor | viewer
@@ -375,13 +378,15 @@ function toastMsg(t){ try{ toast(t); }catch(e){ alert(t); } }
 
 /* ---------------- pantalla de acceso ---------------- */
 function authHTML(mode){
-  const T_ = {login:["Entrar","Entren con su email y contraseña."], signup:["Crear cuenta","Es gratis. Con su cuenta guardan sus viajes y los comparten con quien quieran."], reset:["Recuperar contraseña","Les mandamos un enlace por email para elegir una nueva."], newpass:["Nueva contraseña","Elijan la contraseña nueva."]}[mode];
+  const T_ = {login:["Entrar","Entren con su email y contraseña."], signup:["Crear cuenta","Es gratis. Con su cuenta guardan sus viajes y los comparten con quien quieran."], reset:["Recuperar contraseña","Les mandamos un enlace por email para elegir una nueva."], newpass:["Nueva contraseña","Elijan la contraseña nueva."], change:["Cambiar contraseña","Elijan la contraseña nueva para su cuenta."]}[mode];
   let h = '<div class="authbox"><div class="eyebrow">Cuaderno de viajes</div><h1>'+T_[0]+'</h1><p>'+T_[1]+'</p><form id="au-form" class="authform">';
   if(mode === "signup") h += '<label for="au-name">Nombre</label><input id="au-name" type="text" autocomplete="name" required maxlength="60">';
-  if(mode !== "newpass") h += '<label for="au-mail">Email</label><input id="au-mail" type="email" autocomplete="email" required>';
+  if(mode !== "newpass" && mode !== "change") h += '<label for="au-mail">Email</label><input id="au-mail" type="email" autocomplete="email" required>';
   if(mode !== "reset") h += '<label for="au-pass">Contraseña'+(mode==="login"?"":" (mínimo 8 caracteres)")+'</label><input id="au-pass" type="password" autocomplete="'+(mode==="login"?"current-password":"new-password")+'" required minlength="'+(mode==="login"?1:8)+'">';
+  if(mode === "newpass" || mode === "change") h += '<label for="au-pass2">Repetir contraseña</label><input id="au-pass2" type="password" autocomplete="new-password" required minlength="8">';
   h += '<p class="formerr" id="au-err" aria-live="polite"></p><button type="submit" class="btn primary bigbtn">'+T_[0]+'</button></form><div class="authalt">';
   if(mode === "login") h += '<button type="button" class="back" data-m="signup">¿No tienen cuenta? Crear una</button><button type="button" class="back" data-m="reset">Olvidé mi contraseña</button>';
+  else if(mode === "change") h += '<button type="button" class="back" id="au-cancel">Cancelar</button>';
   else if(mode !== "newpass") h += '<button type="button" class="back" data-m="login">Ya tengo cuenta: entrar</button>';
   return h + '</div></div>';
 }
@@ -390,6 +395,7 @@ function showAuth(mode){
   if(!box){ box = document.createElement("div"); box.id = "auth"; document.body.appendChild(box); }
   box.hidden = false; box.innerHTML = authHTML(mode);
   box.querySelectorAll("[data-m]").forEach(b => b.onclick = () => showAuth(b.dataset.m));
+  if(qs("#au-cancel")) qs("#au-cancel").onclick = hideAuth;
   const f = qs("#au-form"), e = qs("#au-err");
   f.onsubmit = async ev => {
     ev.preventDefault(); e.textContent = ""; const btn = f.querySelector("button[type=submit]"); btn.disabled = true;
@@ -407,10 +413,12 @@ function showAuth(mode){
         const {error} = await sb.auth.resetPasswordForEmail(mail, {redirectTo: location.origin + location.pathname});
         if(error) throw new Error("No se pudo mandar el email. Prueben en unos minutos.");
         e.textContent = "Listo: revisen su email (también el correo no deseado).";
-      } else if(mode === "newpass"){
+      } else if(mode === "newpass" || mode === "change"){
+        if(pass !== qs("#au-pass2").value) throw new Error("Las dos contraseñas no coinciden.");
         const {error} = await sb.auth.updateUser({password:pass});
-        if(error) throw new Error("No se pudo cambiar la contraseña.");
-        location.hash = ""; location.reload();
+        if(error) throw new Error(/different|same/i.test(error.message) ? "La contraseña nueva tiene que ser distinta de la anterior." : /session|expired|jwt/i.test(error.message) ? "El enlace venció. Pidan uno nuevo desde «Olvidé mi contraseña»." : "No se pudo cambiar la contraseña: "+error.message);
+        if(mode === "change"){ hideAuth(); toastMsg("Contraseña cambiada"); btn.disabled = false; return; }
+        history.replaceState(null, "", location.pathname); location.reload();
       }
     }catch(x){ e.textContent = x.message; }
     btn.disabled = false;
@@ -421,8 +429,9 @@ function hideAuth(){ const b = qs("#auth"); if(b){ b.hidden = true; b.innerHTML 
 function accountBar(){
   const head = qs("#home .apphead"); if(!head || qs("#acct")) return;
   const d = document.createElement("div"); d.id = "acct"; d.className = "acct";
-  d.innerHTML = '<span>'+escH(ME.name || ME.email)+'</span><button type="button" class="back" id="acct-out">Salir</button>';
+  d.innerHTML = '<span>'+escH(ME.name || ME.email)+'</span><button type="button" class="back" id="acct-pass">Cambiar contraseña</button><button type="button" class="back" id="acct-out">Salir</button>';
   head.insertBefore(d, head.firstChild);
+  qs("#acct-pass").onclick = () => showAuth("change");
   qs("#acct-out").onclick = async () => { await sb.auth.signOut(); location.hash = ""; location.reload(); };
 }
 
@@ -452,12 +461,16 @@ async function start(){
     return;
   }
   sb.auth.onAuthStateChange((ev, session) => {
-    if(ev === "PASSWORD_RECOVERY"){ showAuth("newpass"); return; }
+    if(ev === "PASSWORD_RECOVERY" || (RECOVERY && session)){ showAuth("newpass"); return; }
     if(session) onSession(session);
   });
   const {data} = await sb.auth.getSession();
-  if(data.session && !/type=recovery/.test(location.hash)) onSession(data.session);
-  else if(!/type=recovery/.test(location.hash)) showAuth("login");
+  if(RECOVERY){ if(data.session){ showAuth("newpass"); return; } showAuth("login"); const e = qs("#au-err"); if(e) e.textContent = "El enlace del email venció o ya se usó. Pidan uno nuevo desde «Olvidé mi contraseña»."; return; }
+  if(data.session) onSession(data.session);
+  else {
+    showAuth("login");
+    if(LINKERR){ const e = qs("#au-err"); if(e) e.textContent = /expired/.test(LINKERR[1]) ? "El enlace del email venció o ya se usó. Pidan uno nuevo desde «Olvidé mi contraseña»." : "El enlace del email no es válido. Pidan uno nuevo."; history.replaceState(null, "", location.pathname); }
+  }
 }
 
 window.Backend = {
