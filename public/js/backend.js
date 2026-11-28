@@ -523,7 +523,7 @@ function accountBar(){
   d.innerHTML = '<span>'+escH(ME.name || ME.email)+'</span><button type="button" class="back" id="acct-pass">Cambiar contraseña</button><button type="button" class="back" id="acct-out">Salir</button>';
   head.insertBefore(d, head.firstChild);
   qs("#acct-pass").onclick = () => showAuth("change");
-  qs("#acct-out").onclick = async () => { await sb.auth.signOut(); location.hash = ""; location.reload(); };
+  qs("#acct-out").onclick = async () => { LOGGING_OUT = true; await sb.auth.signOut(); location.hash = ""; location.reload(); };
 }
 
 /* ---------------- arranque ---------------- */
@@ -570,6 +570,12 @@ async function startPublic(){
   READY();
   boot();
 }
+let LOGGING_OUT = false;
+function hasStoredSession(){ try{ return Object.keys(localStorage).some(k => /^sb-.+-auth-token$/.test(k) && localStorage.getItem(k)); }catch(e){ return false; } }
+function showReconnect(){
+  let box = qs("#auth"); if(!box){ box = document.createElement("div"); box.id = "auth"; document.body.appendChild(box); }
+  box.hidden = false; box.innerHTML = '<div class="authbox"><div class="eyebrow">Cuaderno de viajes</div><h1>Conectando…</h1><p>Recuperando su sesión.</p></div>';
+}
 async function start(){
   if(!CFG.supabaseUrl || /TU-PROYECTO/.test(CFG.supabaseUrl)){
     document.body.insertAdjacentHTML("afterbegin", '<div class="authbox" style="margin:40px auto"><h1>Falta configurar</h1><p>Completen <code>js/config.js</code> con la URL y la clave pública de Supabase.</p></div>');
@@ -578,9 +584,26 @@ async function start(){
   if(PUBTOK) return startPublic();
   sb.auth.onAuthStateChange((ev, session) => {
     if(ev === "PASSWORD_RECOVERY" || (RECOVERY && session)){ showAuth("newpass"); return; }
+    if(ev === "SIGNED_OUT" && started && !LOGGING_OUT){ showAuth("login"); const e = qs("#au-err"); if(e) e.textContent = "Se cerró la sesión. Vuelvan a entrar: sus viajes siguen guardados."; return; }
+    if(ev === "SIGNED_IN" && session && started && qs("#auth") && !qs("#auth").hidden && qs("#au-form") && !qs("#au-pass2")){ location.reload(); return; }
     if(session) onSession(session);
   });
-  const {data} = await sb.auth.getSession();
+  let {data} = await sb.auth.getSession();
+  // Hay una sesión guardada pero no se pudo renovar (sin conexión al volver a la app, el teléfono recién despierta…):
+  // no se pide la contraseña, se espera a la red y se reintenta.
+  if(!data.session && !RECOVERY && hasStoredSession()){
+    showReconnect();
+    for(let i = 0; i < 6 && !data.session && hasStoredSession(); i++){
+      await new Promise(res => { const t = setTimeout(res, 1500 * Math.pow(1.6, i)); addEventListener("online", () => { clearTimeout(t); res(); }, {once:true}); });
+      try{ ({data} = await sb.auth.getSession()); if(!data.session && hasStoredSession()){ const x = await sb.auth.refreshSession(); if(x.data && x.data.session) data = {session: x.data.session}; } }catch(e){}
+    }
+    if(!data.session && hasStoredSession()){
+      // sigue sin red: se deja la pantalla de espera y se reintenta cuando vuelva la conexión
+      const box = qs("#auth"); if(box) box.innerHTML = '<div class="authbox"><div class="eyebrow">Cuaderno de viajes</div><h1>Sin conexión</h1><p>Su sesión sigue guardada. Cuando vuelva la conexión, la app se abre sola.</p><button type="button" class="btn primary bigbtn" onclick="location.reload()">Reintentar ahora</button></div>';
+      addEventListener("online", () => location.reload(), {once:true});
+      return;
+    }
+  }
   if(RECOVERY){ if(data.session){ showAuth("newpass"); return; } showAuth("login"); const e = qs("#au-err"); if(e) e.textContent = "El enlace del email venció o ya se usó. Pidan uno nuevo desde «Olvidé mi contraseña»."; return; }
   if(data.session) onSession(data.session);
   else {
