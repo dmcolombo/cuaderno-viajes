@@ -273,3 +273,10 @@ revoke all on function public.ai_take(integer) from public, anon;
 grant execute on function public.ai_take(integer), public.trip_people(text), public.share_trip(text,text,text),
   public.set_member_role(text,uuid,text), public.remove_member(text,uuid), public.cancel_invite(text,text),
   public.claim_invites(), public.my_roles() to authenticated;
+
+-- permisos de tabla para usuarios con sesión (los proyectos nuevos de Supabase ya no los dan solos;
+-- lo que cada uno ve y cambia lo siguen limitando las políticas de arriba)
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.docs to authenticated;
+grant select on public.trip_members, public.trip_invites, public.ai_usage to authenticated;
+grant select, update on public.profiles to authenticated;
