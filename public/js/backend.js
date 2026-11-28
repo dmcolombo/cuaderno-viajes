@@ -104,7 +104,13 @@ const DB = (() => {
     if(PUBTOK) throw err("permission_denied");
     const prev = cache.has(p) ? cache.get(p) : undefined;
     cache.set(p, clone(d)); notify(p);
-    const {error} = await sb.from("docs").upsert({path:p, data:d}, {onConflict:"path"});
+    // Viaje nuevo: la ficha principal se crea con un INSERT simple. Con «upsert» (INSERT … ON CONFLICT DO UPDATE)
+    // Postgres exige además poder leer la fila, y el permiso de lectura (ser dueño) se crea justo después de insertarla.
+    let error;
+    if(p === "trips/"+tripOf(p) && !ROLES[tripOf(p)]){
+      ({error} = await sb.from("docs").insert({path:p, data:d}));
+      if(error && error.code === "23505") ({error} = await sb.from("docs").upsert({path:p, data:d}, {onConflict:"path"}));
+    } else ({error} = await sb.from("docs").upsert({path:p, data:d}, {onConflict:"path"}));
     if(error){ if(prev===undefined) cache.delete(p); else cache.set(p, prev); notify(p); throw dbErr(error); }
     if(p === "trips/"+tripOf(p) && !ROLES[tripOf(p)]) ROLES[tripOf(p)] = "owner";
   }
