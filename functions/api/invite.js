@@ -8,7 +8,7 @@
 //   INVITE_DAILY    (opcional) emails por persona y día, por defecto 20
 import { SUPABASE_URL, SUPABASE_KEY } from "../../shared/config.js";
 
-const CORS = { "access-control-allow-origin": "https://dmcolombo.github.io", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-expose-headers": "x-ai-left, x-ai-limit, x-ai-searched", vary: "origin" };
+const CORS = { "access-control-allow-origin": "https://dmcolombo.github.io", "access-control-allow-headers": "authorization, apikey, content-type", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-expose-headers": "x-ai-left, x-ai-limit, x-ai-searched", vary: "origin" };
 const json = (status, obj) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json; charset=utf-8", ...CORS } });
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 

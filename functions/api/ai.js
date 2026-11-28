@@ -11,7 +11,7 @@
 // Con {search:true} la consulta usa la búsqueda de Google de Gemini; si esa cuota se agotó, responde sin buscar.
 import { SUPABASE_URL, SUPABASE_KEY } from "../../shared/config.js";
 
-const CORS = { "access-control-allow-origin": "https://dmcolombo.github.io", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-expose-headers": "x-ai-left, x-ai-limit, x-ai-searched", vary: "origin" };
+const CORS = { "access-control-allow-origin": "https://dmcolombo.github.io", "access-control-allow-headers": "authorization, apikey, content-type", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-expose-headers": "x-ai-left, x-ai-limit, x-ai-searched", vary: "origin" };
 const json = (status, obj) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json; charset=utf-8", ...CORS } });
 
 export async function onRequestPost({ request, env }) {
