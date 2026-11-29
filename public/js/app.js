@@ -73,6 +73,7 @@ async function del(path){try{await STORE.doc(path).delete();}catch(e){}}
 /* ---------- estado general ---------- */
 let TRIPS={}, homeUnsub=null, VIEW="home";
 let T=null; // viaje abierto
+let FOODBUSY=false, FOODERR="";
 let cur=0, sel=-1, view=null, raf=0, LIST=[], openId=null, moveOpen=null, keepOpen=null;
 const DRAG={on:false}, SW={li:null,open:null}, SWW=96;
 let DAYS=[], DAYIDX={}, ORIG={};
@@ -342,17 +343,8 @@ async function generate(id){
     // qué comer
     const fd=await STORE.doc("trips/"+id+"/food/main").get();
     if(!fd.exists){
-      GEN[id].msg="Armando la guía de comidas…"; refreshGen(id);
-      const prompt='Eres un experto en la gastronomía de '+m.destination+(m.country?' ('+m.country+')':'')+'.\n\n'+ctxTxt(m)+
-        '\nArma la sección «Qué comer» del viaje: los platos, dulces y bebidas típicos que no se pueden perder, y para cada uno los mejores lugares reales para probarlos (preferentemente cerca de las zonas que van a recorrer: '+m.dayList.map(x=>x.zone).filter(Boolean).join("; ")+').\n'+
-        'Responde SOLO con un objeto JSON: {"intro": "1 o 2 frases", "groups": [{"title": "categoría (ej.: Platos principales, Dulces y panadería, Bebidas, Comida callejera)", "items": [{"name": "nombre local del plato", "es": "qué es, en 2 a 5 palabras", "desc": "1 o 2 frases: cómo es y cuándo se come", "where": [{"name": "lugar", "q": "nombre y dirección para Google Maps", "note": "por qué ahí, en pocas palabras"}]}]}], '+
-        '"extra": [{"name": "lugar", "q": "nombre y dirección", "desc": "1 frase"}], "tips": ["costumbre útil: horarios de comida, propinas, reservas, cómo pedir"]}\n'+
-        '2 a 4 grupos con 4 a 7 platos cada uno, 1 a 3 lugares por plato, 5 a 10 lugares en "extra" y 2 a 4 "tips". Solo lugares reales y conocidos. Español neutro, trato '+trato(m)+'.';
-      const r=await SAMPLER.json(prompt,{modelTier:"complex"});
-      if(!r||!Array.isArray(r.groups)) throw {code:"invalid_json"};
-      const food={intro:String(r.intro||"").slice(0,400),groups:r.groups.slice(0,5).map(g=>({title:String(g.title||"").slice(0,80),items:(Array.isArray(g.items)?g.items:[]).slice(0,8).map(it=>({name:String(it.name||"").slice(0,80),es:String(it.es||"").slice(0,80),desc:String(it.desc||"").slice(0,400),where:(Array.isArray(it.where)?it.where:[]).slice(0,3).map(w=>({name:String(w.name||"").slice(0,100),q:String(w.q||w.name||"").slice(0,200),note:String(w.note||"").slice(0,200)}))}))})),
-        extra:(Array.isArray(r.extra)?r.extra:[]).slice(0,12).map(p=>({name:String(p.name||"").slice(0,100),q:String(p.q||p.name||"").slice(0,200),desc:String(p.desc||"").slice(0,300)})),tips:(Array.isArray(r.tips)?r.tips:[]).slice(0,5).map(x=>String(x).slice(0,300))};
-      await put("trips/"+id+"/food/main",food);
+      GEN[id].msg="Buscando en internet dónde comer…"; refreshGen(id);
+      await genFood(id,m);
     }
     await put("trips/"+id,Object.assign(stripId(TRIPS[id]||m),{status:"ready",step:"done",error:null}));
     delete GEN[id]; refreshGen(id);
@@ -443,7 +435,7 @@ function renderTripHead(){
   if(CANWRITE===false&&!window.PUBTRIP) h+='<div class="genbox"><span>Pueden ver este viaje, pero no cambiarlo.</span><span class="hint">Para marcar, anotar o agregar lugares, pídanle a quien lo compartió que les dé permiso para usarlo.</span></div>';
   const research=m.status==="queued"||m.status==="researching";
   if(research) h+='<div class="genbox" role="status"><span class="spin" aria-hidden="true"></span><span>'+esc(m.progress||"Investigando en internet…")+'</span><span class="hint">La IA busca y comprueba en internet cada lugar: que exista, que siga abierto y su horario para esas fechas. Tarda entre 10 y 30 minutos. Pueden cerrar la app: cuando termine les llega un aviso y los días van apareciendo acá.</span></div>';
-  else if(g) h+='<div class="genbox" role="status"><span class="spin" aria-hidden="true"></span><span>'+esc(g.msg)+'</span><span class="hint">Lo arma la IA, sin consultar internet. Tarda uno o dos minutos: dejen la app abierta.</span></div>';
+  else if(g) h+='<div class="genbox" role="status"><span class="spin" aria-hidden="true"></span><span>'+esc(g.msg)+'</span><span class="hint">Los días los arma la IA con lo que sabe; para la guía de comidas busca en internet lugares que sigan abiertos. Tarda uno o dos minutos: dejen la app abierta.</span></div>';
   else if(m.status==="error"||m.status==="generating") h+='<div class="genbox warn"><span>'+(m.status==="error"?esc(m.error||"Hubo un problema al armar el itinerario."):"Quedó sin terminar de armar.")+'</span><div class="genact"><button type="button" class="btn primary" id="tr-resume"'+(SAMPLER?'':' disabled')+'>Seguir armando</button></div><span class="hint">La IA arma el viaje con lo que sabe, sin consultar internet: confirmen horarios y reservas en las webs oficiales.</span></div>';
   else if(m.reviewing) h+='<div class="genbox" role="status"><span class="spin" aria-hidden="true"></span><span>'+esc(m.progress||"Revisando con internet…")+'</span><span class="hint">Se comprueban los sitios nuevos y los tramos en transporte.</span></div>';
   else if(m.adjusting) h+='<div class="genbox" role="status"><span class="spin" aria-hidden="true"></span><span>'+esc(m.progress||"Adaptando el itinerario…")+'</span><span class="hint">La IA rehace los días que todavía no pasaron según los cambios, con cada lugar comprobado en internet. Lo que marcaron, calificaron, anotaron y las fotos se mantienen. Tarda entre 10 y 30 minutos; los días se van actualizando acá.</span></div>';
@@ -1194,16 +1186,38 @@ function endDrag(){cancelAnimationFrame(DRAG.raf);const {lis,from,to}=DRAG;DRAG.
   if(to!==from){const ids=LIST.map(s=>s.id);const [x]=ids.splice(from,1);ids.splice(to,0,x);saveOrder(DAYS[cur].id,ids);} else render(false);}
 
 /* ---------- qué comer ---------- */
+/* guía «Qué comer»: la IA busca en Google los lugares para que estén al día */
+async function genFood(id,m){
+  const prompt='Eres un experto en la gastronomía de '+m.destination+(m.country?' ('+m.country+')':'')+'.\n\n'+ctxTxt(m)+
+    '\nArma la sección «Qué comer» del viaje: los platos, dulces y bebidas típicos que no se pueden perder, y para cada uno los mejores lugares reales para probarlos (preferentemente cerca de las zonas que van a recorrer: '+m.dayList.map(x=>x.zone).filter(Boolean).join("; ")+').\n'+
+    'Responde SOLO con un objeto JSON: {"intro": "1 o 2 frases", "groups": [{"title": "categoría (ej.: Platos principales, Dulces y panadería, Bebidas, Comida callejera)", "items": [{"name": "nombre local del plato", "es": "qué es, en 2 a 5 palabras", "desc": "1 o 2 frases: cómo es y cuándo se come", "where": [{"name": "lugar", "q": "nombre y dirección para Google Maps", "note": "por qué ahí, en pocas palabras"}]}]}], '+
+    '"extra": [{"name": "lugar", "q": "nombre y dirección", "desc": "1 frase"}], "tips": ["costumbre útil: horarios de comida, propinas, reservas, cómo pedir"]}\n'+
+    '2 a 4 grupos con 4 a 7 platos cada uno, 1 a 3 lugares por plato, 5 a 10 lugares en "extra" y 2 a 4 "tips".\n'+
+    'Busca en Google los lugares antes de recomendarlos: solo lugares reales que hoy sigan abiertos y con buenas opiniones recientes, con su dirección actual en "q". Descarta los que hayan cerrado o cambiado de nombre. Español neutro, trato '+trato(m)+'.';
+  const r=await SAMPLER.json(prompt,{modelTier:"complex",search:true});
+  if(!r||!Array.isArray(r.groups)) throw {code:"invalid_json"};
+  const food={intro:String(r.intro||"").slice(0,400),groups:r.groups.slice(0,5).map(g=>({title:String(g.title||"").slice(0,80),items:(Array.isArray(g.items)?g.items:[]).slice(0,8).map(it=>({name:String(it.name||"").slice(0,80),es:String(it.es||"").slice(0,80),desc:String(it.desc||"").slice(0,400),where:(Array.isArray(it.where)?it.where:[]).slice(0,3).map(w=>({name:String(w.name||"").slice(0,100),q:String(w.q||w.name||"").slice(0,200),note:String(w.note||"").slice(0,200)}))}))})),
+    extra:(Array.isArray(r.extra)?r.extra:[]).slice(0,12).map(p=>({name:String(p.name||"").slice(0,100),q:String(p.q||p.name||"").slice(0,200),desc:String(p.desc||"").slice(0,300)})),tips:(Array.isArray(r.tips)?r.tips:[]).slice(0,5).map(x=>String(x).slice(0,300)),verified:!!SAMPLER.lastSearched,at:Date.now()};
+  await put("trips/"+id+"/food/main",food);
+  return food;
+}
 function renderFood(){
   const box=$("#foodview"), f=T.food, m=T.meta;
   if(!f){box.innerHTML='<h2>Qué comer en '+esc(m.destination)+'</h2><p class="note">'+(GEN[T.id]?'Se arma al final, después de los días.':'Todavía no está armada. Usen «Seguir armando» arriba.')+'</p>'+resSectionHTML();wireRes(box);autoRes();return;}
-  let h='<h2>Qué comer en '+esc(m.destination)+'</h2>'+(f.intro?'<p>'+esc(f.intro)+'</p>':'')+(f.verified?'<p class="hint">✓ Lugares comprobados en internet.</p>':'')+resSectionHTML();
+  let h='<h2>Qué comer en '+esc(m.destination)+'</h2>'+(f.intro?'<p>'+esc(f.intro)+'</p>':'')+(f.verified?'<p class="hint">✓ Lugares buscados en internet'+(f.at?' el '+new Date(f.at).toLocaleDateString("es-ES",{day:"numeric",month:"long"}):'')+'. Igual conviene confirmar horarios y reservas en Google Maps.</p>':'<p class="hint">Esta guía la armó la IA con lo que sabe, sin buscar en internet: algún lugar puede haber cerrado.</p>')+
+    (SAMPLER&&CANWRITE!==false&&!window.PUBTRIP?'<div class="genact"><button type="button" class="btn'+(f.verified?'':' primary')+'" id="fd-redo"'+(FOODBUSY?' disabled':'')+'>'+(FOODBUSY?'Buscando en internet…':f.verified?'Volver a buscar en internet':'Actualizar buscando en internet')+'</button></div>'+(FOODERR?'<p class="hint warn">'+esc(FOODERR)+'</p>':''):'')+resSectionHTML();
   (f.groups||[]).forEach(gr=>{h+='<h3>'+esc(gr.title)+'</h3><div class="glossary">'+(gr.items||[]).map(it=>'<div><b>'+esc(it.name)+'</b>'+(it.es?'<i>'+esc(it.es)+'</i>':'')+'<p>'+esc(it.desc)+'</p>'+
     ((it.where||[]).length?'<ul class="where">'+it.where.map(w=>'<li><a href="'+gmPlace({q:w.q||w.name})+'" target="_blank" rel="noopener">'+esc(w.name)+' ↗</a>'+rsvChip(w.name)+(w.note?' <span>'+esc(w.note)+'</span>':'')+(w.src?' <a class="src" href="'+esc(w.src)+'" target="_blank" rel="noopener">fuente</a>':'')+'</li>').join("")+'</ul>':'')+'</div>').join("")+'</div>';});
   if((f.extra||[]).length) h+='<h3>Más lugares recomendados</h3><ul class="places">'+f.extra.map(p=>'<li><b>'+esc(p.name)+'</b>'+rsvChip(p.name)+' · '+esc(p.desc)+' <a href="'+gmPlace({q:p.q||p.name})+'" target="_blank" rel="noopener">Ver en Google Maps ↗</a></li>').join("")+'</ul>';
   if((f.tips||[]).length) h+='<h3>Costumbres útiles</h3><ul class="tips">'+f.tips.map(t=>'<li>'+esc(t)+'</li>').join("")+'</ul>';
   if((m.notes||[]).length) h+='<h3>Para tener en cuenta en el viaje</h3><ul class="tips">'+m.notes.map(t=>'<li>'+esc(t)+'</li>').join("")+'</ul>';
   box.innerHTML=h; wireRes(box); autoRes();
+  const rd=$("#fd-redo"); if(rd) rd.onclick=async()=>{
+    if(FOODBUSY)return; const id=T.id; FOODBUSY=true; FOODERR=""; renderFood();
+    try{ const nf=await genFood(id,T.meta); if(T&&T.id===id) T.food=nf; if(!nf.verified) FOODERR="Hoy ya no quedan búsquedas en internet: la guía se rehízo con lo que sabe la IA. Prueben mañana."; else toast("Guía de comidas actualizada con internet."); }
+    catch(e){ FOODERR=errTxt(e); }
+    FOODBUSY=false; if(T&&T.id===id&&cur===-1) renderFood();
+  };
 }
 
 /* ---------- resumen ---------- */

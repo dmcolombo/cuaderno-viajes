@@ -309,6 +309,7 @@ SAMPLER.json = async (prompt, o) => {
     const res = await aiFetch(body, o.signal);
     const j = await res.json();
     if(j.limit) LAST_LIMIT = j.limit; if(typeof j.left === "number") LAST_LEFT = j.left; showQuota();
+    SAMPLER.lastSearched = !!j.searched; // si la respuesta salió de una búsqueda en Google
     try{ return parseJSON(j.text); }catch(e){ if(i) throw e; }
   }
 };
