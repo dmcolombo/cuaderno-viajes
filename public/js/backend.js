@@ -424,7 +424,7 @@ function inviteText(mail){
   };
 }
 function inviteButtons(mail, small){
-  if(small) return '<button type="button" class="btn ghost sh-resend" data-e="'+escH(mail)+'">Reenviar email</button>';
+  if(small) return '<button type="button" class="btn ghost sh-resend" data-e="'+escH(mail)+'">Mandar email</button>';
   return '<button type="button" class="btn'+(small?' ghost':' primary')+' sh-inv" data-e="'+escH(mail)+'">'+(small?'Reenviar email':'Enviar email de invitación')+'</button>'+
     (small ? '' : '<button type="button" class="btn ghost sh-invcopy" data-e="'+escH(mail)+'">Copiar invitación</button>');
 }
@@ -443,7 +443,7 @@ function wireInvite(root){
     b.disabled = true; b.textContent = "Mandando…";
     const res = await sendInvite(b.dataset.e);
     if(res.ok){ b.textContent = "Email enviado"; return; }
-    b.disabled = false; b.textContent = "Reenviar email";
+    b.disabled = false; b.textContent = "Mandar email";
     toastMsg(res.code === "limite" ? "Llegaron al máximo de emails por hoy: se abre su correo para mandarla." : "No se pudo mandar el email automático: se abre su correo para mandarla.");
     mailtoInvite(b.dataset.e);
   });
@@ -513,13 +513,19 @@ function renderShareSheet(){
     const m2 = qs("#sh-msg"); if(!m2) return;
     if(data === "added"){ m2.innerHTML = "<b>Ya tiene cuenta</b>: el viaje ya aparece en su lista."; return; }
     const base = "<b>Todavía no tiene cuenta.</b> Quedó invitada: cuando se registre con <b>"+escH(mail)+"</b>, el viaje aparece en su lista. ";
-    m2.innerHTML = base + "Mandando el email de invitación…";
-    const res = await sendInvite(mail);
-    const m3 = qs("#sh-msg"); if(!m3) return;
-    if(res.ok){ m3.innerHTML = base + "Le mandamos un email de invitación."; return; }
-    m3.innerHTML = base + (res.code === "limite" ? "Llegaron al máximo de emails de invitación por hoy: mándenla desde su correo:" : "No se pudo mandar el email automático: mándenla desde su correo:");
-    m3.insertAdjacentHTML("afterend", '<div class="irow" id="sh-invnow">'+inviteButtons(mail)+'</div>');
-    wireInvite(qs("#sh-invnow"));
+    m2.innerHTML = base + "<br>¿Le mandamos un email de invitación a <b>"+escH(mail)+"</b>?";
+    m2.insertAdjacentHTML("afterend", '<div class="irow" id="sh-ask"><button type="button" class="btn primary" id="sh-yes">Sí, mandar invitación</button><button type="button" class="btn ghost" id="sh-no">No, por ahora no</button></div>');
+    qs("#sh-no").onclick = () => { const a = qs("#sh-ask"); if(a) a.remove(); const m = qs("#sh-msg"); if(m) m.innerHTML = base + "No se mandó ningún email. Pueden mandarlo después desde la lista de personas."; };
+    qs("#sh-yes").onclick = async () => {
+      const a = qs("#sh-ask"); if(a) a.remove();
+      const m = qs("#sh-msg"); if(m) m.innerHTML = base + "Mandando el email de invitación…";
+      const res = await sendInvite(mail);
+      const m3 = qs("#sh-msg"); if(!m3) return;
+      if(res.ok){ m3.innerHTML = base + "Le mandamos un email de invitación."; return; }
+      m3.innerHTML = base + (res.code === "limite" ? "Llegaron al máximo de emails de invitación por hoy: mándenla desde su correo:" : "No se pudo mandar el email automático: mándenla desde su correo:");
+      m3.insertAdjacentHTML("afterend", '<div class="irow" id="sh-invnow">'+inviteButtons(mail)+'</div>');
+      wireInvite(qs("#sh-invnow"));
+    };
   };
   box.querySelectorAll(".sh-role").forEach(s => s.onchange = async () => { const {error} = await sb.rpc("set_member_role", {t:T.id, u:s.dataset.u, r:s.value}); if(error) toastMsg("No se pudo cambiar el permiso."); PEOPLE_ROWS = await loadPeople(T.id); renderShareSheet(); });
   box.querySelectorAll(".sh-rm").forEach(b => b.onclick = async () => { if(!b.dataset.arm){ b.dataset.arm = "1"; b.textContent = "¿Seguro?"; return; } const {error} = await sb.rpc("remove_member", {t:T.id, u:b.dataset.u}); if(error) toastMsg("No se pudo quitar."); PEOPLE_ROWS = await loadPeople(T.id); renderShareSheet(); });
