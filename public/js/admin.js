@@ -22,7 +22,7 @@ const ago = s => {
   return k <= 0 ? "hoy" : k === 1 ? "ayer" : "hace " + k + " días";
 };
 let SIN_MI = false; try{ SIN_MI = localStorage.getItem("cv-admin-sinmi") === "1"; }catch(e){}
-let DATA = null;
+let DATA = null, ROLE = null;
 
 const KIND = {visita:"Visita", comida:"Comida", cafe:"Café y dulce", tour:"Tour", noche:"Noche"};
 const FEAT = [
@@ -53,7 +53,10 @@ async function load(){
     else msg('No se pudieron cargar los datos. Revisen la conexión y prueben de nuevo.<br><br><small>' + esc(error.message) + '</small>');
     return;
   }
-  DATA = data; render();
+  DATA = data;
+  const rr = await sb.rpc("admin_role");   // 'owner' | 'admin' (si falta el SQL del dueño, queda en null)
+  ROLE = rr.error ? null : rr.data;
+  render();
 }
 
 /* ---------- piezas ---------- */
@@ -205,13 +208,45 @@ function render(){
     '<section class="card"><h2>A qué hora la usan</h2><p class="sub">Acciones por hora del día (España), últimos 30 días.</p>' + vbars("ch-hours", hours, {w:380, h:170, label:"Acciones por hora del día"}) + '</section></div>';
 
   h += '<p class="note">La actividad anterior al registro de uso se calcula con lo que quedó guardado (últimos cambios, consultas a la IA y último inicio de sesión), así que para fechas viejas puede quedar corta.</p>';
+  if(ROLE === "owner") h += '<section class="card" id="admins"><h2>Administradores</h2><p class="sub">Solo el dueño de la app ve esta parte y puede dar o quitar acceso al panel. Los administradores solo pueden mirar.</p><div id="adm-body"><p class="note">Cargando…</p></div></section>';
   APP.innerHTML = h;
+  if(ROLE === "owner") loadAdmins();
 
   wireTip("ch-daily", pts); wireTip("ch-hours", hours);
   wireTable("t-users", ucols, users, 2, true);
   wireTable("t-trips", tcols, trips, 12, true);
   document.getElementById("reload").onclick = () => { msg("Cargando…"); load(); };
   document.getElementById("sinmi").onchange = e => { SIN_MI = e.target.checked; try{ localStorage.setItem("cv-admin-sinmi", SIN_MI ? "1" : "0"); }catch(x){} msg("Cargando…"); load(); };
+}
+
+/* ---------- administradores (solo el dueño; lo controla la base con admin_list / admin_grant / admin_revoke) ---------- */
+async function loadAdmins(note){
+  const box = document.getElementById("adm-body"); if(!box) return;
+  const {data, error} = await sb.rpc("admin_list");
+  if(error){ box.innerHTML = '<p class="note">No se pudo cargar la lista. ' + esc(error.message) + '</p>'; return; }
+  box.innerHTML = '<div class="tablewrap"><table><thead><tr><th>Persona</th><th>Rol</th><th></th></tr></thead><tbody>' +
+    (data || []).map(a => '<tr><td>' + esc(a.name || "(sin nombre)") + '<br><span class="em">' + esc(a.email) + '</span></td><td>' + (a.is_owner ? "Dueño" : "Administrador") + '<br><span class="em">desde ' + fDate(a.added_at) + '</span></td><td>' +
+      (a.is_owner ? '' : '<button type="button" class="adm-rm" data-u="' + esc(a.user_id) + '" data-n="' + esc(a.name || a.email) + '">Quitar acceso</button>') + '</td></tr>').join("") +
+    '</tbody></table></div>' +
+    '<form id="adm-form" style="margin-top:14px"><label for="adm-mail" style="display:block;font-weight:700;margin-bottom:6px">Dar acceso a otra cuenta</label>' +
+    '<p class="note" style="margin:0 0 8px">Tiene que tener cuenta en el Cuaderno. Escriban el email con el que se registró.</p>' +
+    '<div class="ctrl"><input type="email" id="adm-mail" required placeholder="nombre@email.com" autocomplete="off" style="font:inherit;font-size:16px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);flex:1;min-width:200px">' +
+    '<button type="submit">Dar acceso</button></div><p class="note" id="adm-msg" aria-live="polite">' + esc(note || "") + '</p></form>';
+  box.querySelectorAll(".adm-rm").forEach(b => b.onclick = async () => {
+    if(!b.dataset.arm){ b.dataset.arm = "1"; b.textContent = "Tocar otra vez para quitar"; return; }
+    b.disabled = true;
+    const {data:r, error:e} = await sb.rpc("admin_revoke", {u: b.dataset.u});
+    loadAdmins(e ? "No se pudo quitar el acceso." : r === "es_dueno" ? "Al dueño no se le puede quitar el acceso." : b.dataset.n + " ya no puede ver el panel.");
+  });
+  document.getElementById("adm-form").onsubmit = async ev => {
+    ev.preventDefault();
+    const mail = document.getElementById("adm-mail").value.trim(), m = document.getElementById("adm-msg");
+    m.textContent = "Guardando…";
+    const {data:r, error:e} = await sb.rpc("admin_grant", {mail});
+    if(e){ m.textContent = "No se pudo dar el acceso. " + e.message; return; }
+    if(r === "sin_cuenta"){ m.textContent = "No hay ninguna cuenta con ese email. Pídanle que se registre primero en la app."; return; }
+    loadAdmins(r === "ya_es" ? mail + " ya era administrador." : "Listo: " + mail + " ya puede ver el panel (botón «Panel» al recargar la app).");
+  };
 }
 
 load();

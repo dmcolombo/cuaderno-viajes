@@ -48,5 +48,6 @@ Los datos salen de la función `admin_stats()` de Supabase, que solo responde a 
 2. En el mismo editor, darse acceso (una vez, con el email de la cuenta):
    `insert into public.app_admins (user_id) select id from auth.users where lower(email) = lower('SU_EMAIL') on conflict do nothing;`
 3. En la app aparece el botón «Panel» arriba, junto a «Cambiar contraseña».
+4. Ejecutar `supabase/2026-11-29-admins-dueno.sql`: la primera cuenta administradora pasa a ser **dueño**. Solo el dueño ve la sección «Administradores» del panel y puede dar o quitar acceso (`admin_grant`, `admin_revoke`); los demás administradores solo miran.
 
 La app registra en `app_events` qué se abre y qué se usa (sin contenido de los viajes), con `log_events()`. Se borra solo lo de más de un año.
