@@ -35,6 +35,40 @@ const escH = t => { const d=document.createElement("div"); d.textContent = t==nu
 const err = (code, extra) => Object.assign({code}, extra||{});
 
 /* ---------------------------------------------------------------
+   Registro de uso (para el panel de administrador): qué se abre y qué se usa, sin contenido.
+   Se junta en tandas y se manda con log_events cada 15 s. Si falla, se pierde sin molestar.
+   --------------------------------------------------------------- */
+const TRACK = (() => {
+  let q = [], timer = 0, on = false;
+  const seen = new Map();   // mismo evento repetido en 5 minutos: se cuenta una vez
+  function send(){
+    timer = 0; if(!on || !q.length) return;
+    const evs = q.splice(0, 60);
+    sb.rpc("log_events", {evs}).then(() => {}, () => {});
+    if(q.length) timer = setTimeout(send, 2000);
+  }
+  function track(ev, trip, meta){
+    if(PUBTOK) return;
+    const k = ev + "|" + (trip || "") + "|" + JSON.stringify(meta || {});
+    const now = Date.now();
+    if(seen.has(k) && now - seen.get(k) < 300000) return;
+    seen.set(k, now);
+    q.push({ev, trip: trip || null, meta: meta || {}, t: now});
+    if(on && !timer) timer = setTimeout(send, 15000);
+  }
+  function start(){ on = true; if(q.length && !timer) timer = setTimeout(send, 3000); }
+  addEventListener("visibilitychange", () => { if(document.hidden && on){ clearTimeout(timer); send(); } });
+  return {track, start};
+})();
+function device(){
+  const ua = navigator.userAgent || "";
+  const os = /iPhone|iPod/.test(ua) ? "iPhone" : /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "iPad" : /Android/.test(ua) ? (/Mobile/.test(ua) ? "Android" : "Tablet Android") : /Windows/.test(ua) ? "Windows" : /Macintosh/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "Otro";
+  const app = (matchMedia("(display-mode: standalone)").matches || navigator.standalone) ? " (app)" : "";
+  return os + app;
+}
+const COLNAME = {estado:"marcar", extras:"agregar_lugar", orden:"reordenar", fotos:"fotos", notas:"notas", tareas:"tareas", reservas:"reservas", chat:"pedir_cambios", preguntas:"preguntar", food:"que_comer", days:"itinerario", tramos:"tramos", mapa:"mapa"};
+
+/* ---------------------------------------------------------------
    Base de datos con la misma interfaz que la de Claude:
    STORE.doc("trips/x").get/set/update/delete/onSnapshot, STORE.collection("trips/x/days").get/onSnapshot
    --------------------------------------------------------------- */
@@ -112,6 +146,10 @@ const DB = (() => {
       if(error && error.code === "23505") ({error} = await sb.from("docs").upsert({path:p, data:d}, {onConflict:"path"}));
     } else ({error} = await sb.from("docs").upsert({path:p, data:d}, {onConflict:"path"}));
     if(error){ if(prev===undefined) cache.delete(p); else cache.set(p, prev); notify(p); throw dbErr(error); }
+    const seg = p.split("/");
+    if(seg.length === 2){ if(!ROLES[tripOf(p)]) TRACK.track("crear_viaje", tripOf(p)); }
+    else if(seg[2] === "estado") TRACK.track("guardar", tripOf(p), {col: d && d.done ? "marcar_hecha" : d && d.rating ? "calificar" : "marcar"});
+    else if(seg[2] !== "tareas" || seg[3] !== "_auto") TRACK.track("guardar", tripOf(p), {col: COLNAME[seg[2]] || seg[2]});
     if(p === "trips/"+tripOf(p) && !ROLES[tripOf(p)]) ROLES[tripOf(p)] = "owner";
   }
   const docRef = p => ({
@@ -197,6 +235,7 @@ const ASSETS = {
     const name = t + "/" + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)+Math.random().toString(36).slice(2)) + "." + (EXT[type] || "bin");
     const {error} = await sb.storage.from(BUCKET).upload(name, blob, {contentType:type, cacheControl:"31536000", upsert:false});
     if(error){ const m = (error.message||"").toLowerCase(); throw err(m.includes("exceeded")||m.includes("quota")?"quota_or_state":m.includes("security")?"not_granted":"upstream_error"); }
+    TRACK.track("subir", t, {kind: /^image\//.test(type) ? "foto" : "archivo"});
     return {id:name};
   },
   delete: async id => { const {error} = await sb.storage.from(BUCKET).remove([id]); if(error) throw err("not_uploader"); },
@@ -294,6 +333,7 @@ function parseJSON(t){
 async function SAMPLER(prompt, o){
   o = o || {};
   const body = {prompt:String(prompt), images: await packImages(o.images), stream: !!o.onText, tier: o.modelTier || "default", search: !!o.search};
+  TRACK.track("ia", (typeof T !== "undefined" && T && T.id) || null, {kind: o.onText ? "charla" : o.images && o.images.length ? "con_imagenes" : "armar"});
   const res = await aiFetch(body, o.signal); showQuota();
   if(!o.onText){ const j = await res.json(); if(j.limit) LAST_LIMIT = j.limit; if(typeof j.left === "number") LAST_LEFT = j.left; showQuota(); return {text: j.text || ""}; }
   const rd = res.body.getReader(), dec = new TextDecoder(); let text = "";
@@ -639,9 +679,30 @@ async function onSession(session){
   accountBar();
   // envolver la apertura de un viaje para cargar sus personas y permisos
   const _open = openTrip;
-  openTrip = function(id){ const fresh = !T || T.id !== id; _open(id); if(fresh) afterOpen(id); };
+  openTrip = function(id){ const fresh = !T || T.id !== id; _open(id); if(fresh){ afterOpen(id); TRACK.track("abrir_viaje", id); } };
+  // pestañas del viaje
+  const TABS = {"-1":"que_comer","-2":"resumen","-3":"fotos","-4":"vista_general","-5":"tareas"};
+  const _show = show;
+  show = function(i){ _show(i); TRACK.track("pestana", (T && T.id) || null, {tab: TABS[i] || "dia"}); };
+  TRACK.track("abrir_app", null, {device: device()});
+  TRACK.start();
+  let hiddenAt = 0;
+  addEventListener("visibilitychange", () => {
+    if(document.hidden){ hiddenAt = Date.now(); return; }
+    if(hiddenAt && Date.now() - hiddenAt > 30 * 60000) TRACK.track("abrir_app", null, {device: device(), volver: 1});
+  });
+  adminLink();
   READY();
   boot();
+}
+// enlace al panel, solo si esta cuenta es administradora (lo decide la base, no la página)
+async function adminLink(){
+  try{
+    const {data} = await sb.rpc("is_admin");
+    if(data !== true || qs("#acct-admin")) return;
+    const a = document.createElement("a"); a.id = "acct-admin"; a.className = "back"; a.href = "admin.html"; a.textContent = "Panel";
+    const bar = qs("#acct"); if(bar) bar.insertBefore(a, qs("#acct-pass"));
+  }catch(e){}
 }
 async function startPublic(){
   document.body.classList.add("ro");

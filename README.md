@@ -37,3 +37,16 @@ Para que «Compartir» mande solo el email a quien todavía no tiene cuenta:
 2. Crear una clave en SMTP & API → API keys.
 3. En Cloudflare → Pages → el proyecto → Settings → Variables and secrets, agregar `BREVO_API_KEY` (secreta) e `INVITE_FROM` (el email remitente verificado). Opcional: `INVITE_DAILY` (máximo por persona y día, 20 por defecto).
 4. Volver a desplegar. Sin estas variables, el botón abre el correo de quien comparte con el mensaje listo.
+
+## Panel de administrador
+
+`admin.html` muestra usuarios, actividad, viajes, tipos de actividades, fotos y qué funciones se usan.
+Los datos salen de la función `admin_stats()` de Supabase, que solo responde a las cuentas de la tabla `app_admins`
+(la página en sí es pública, pero sin esa cuenta no recibe nada).
+
+1. Supabase → SQL Editor: ejecutar `supabase/2026-11-29-panel-admin.sql`.
+2. En el mismo editor, darse acceso (una vez, con el email de la cuenta):
+   `insert into public.app_admins (user_id) select id from auth.users where lower(email) = lower('SU_EMAIL') on conflict do nothing;`
+3. En la app aparece el botón «Panel» arriba, junto a «Cambiar contraseña».
+
+La app registra en `app_events` qué se abre y qué se usa (sin contenido de los viajes), con `log_events()`. Se borra solo lo de más de un año.
