@@ -257,7 +257,7 @@ function resetTime(){
 }
 function dailyMsg(){ return "Llegaron a su límite de " + (LAST_LIMIT || "") + " consultas a la IA por hoy. Se renueva a las " + resetTime() + " (su hora). Mientras tanto pueden seguir usando todo lo demás."; }
 function busyMsg(){ return "La IA de la app está saturada: el plan gratuito de Gemini lo comparten todos los usuarios y tiene un cupo por minuto y por día. Prueben en un par de minutos. Si sigue igual, el cupo se renueva a las " + resetTime() + " (su hora)."; }
-function aiErr(code){ return code === "daily_limit" ? dailyMsg() : code === "rate_limited" ? busyMsg() : ""; }
+function aiErr(code){ return code === "daily_limit" ? dailyMsg() : code === "rate_limited" ? busyMsg() : code === "timeout" ? "La IA tardó demasiado en responder. Vuelvan a preguntar en un momento." : ""; }
 function quotaText(){
   if(LAST_LIMIT == null) return "";
   const left = LAST_LEFT == null ? LAST_LIMIT : Math.max(0, LAST_LEFT);
@@ -284,16 +284,22 @@ async function aiFetch(body, signal){
   const tok = data && data.session && data.session.access_token;
   if(!tok) throw err("not_granted");
   let res;
-  // un reintento si el servidor o la red fallan antes de empezar a responder
+  // un reintento si el servidor o la red fallan enseguida; si falló después de mucho esperar, no se repite
+  // (sería duplicar la espera). Y un tope: si la IA no empieza a responder en 75 s, se corta con un aviso claro.
   for(let i = 0; i < 2; i++){
+    const ctl = new AbortController(), t1 = Date.now(); let late = false;
+    const stop = () => ctl.abort(); if(signal){ if(signal.aborted) throw err("cancelled"); signal.addEventListener("abort", stop, {once:true}); }
+    const tm = setTimeout(() => { late = true; ctl.abort(); }, 75000);
     try{
-      res = await fetch(CFG.aiUrl || "/api/ai", {method:"POST", headers:{"content-type":"application/json", apikey: CFG.supabaseKey, authorization:"Bearer "+tok}, body:JSON.stringify(body), signal});
+      res = await fetch(CFG.aiUrl || "/api/ai", {method:"POST", headers:{"content-type":"application/json", apikey: CFG.supabaseKey, authorization:"Bearer "+tok}, body:JSON.stringify(body), signal: ctl.signal});
     }catch(e){
+      if(late){ LAST_AI_ERR = "la IA tardó demasiado"; throw err("timeout"); }
       if(e && e.name === "AbortError") throw err("cancelled");
-      LAST_AI_ERR = "sin conexión con la IA"; console.warn("IA:", e);
-      if(i) throw err("upstream_error"); await new Promise(r => setTimeout(r, 1500)); continue;
-    }
-    if(res.ok || i || ![500, 502, 503, 504, 546].includes(res.status)) break;
+      const slow = Date.now() - t1 > 8000;
+      LAST_AI_ERR = slow ? "se cortó la conexión con la IA después de " + Math.round((Date.now() - t1) / 1000) + " s" : "sin conexión con la IA"; console.warn("IA:", e);
+      if(i || slow || (typeof navigator !== "undefined" && navigator.onLine === false)) throw err("upstream_error"); await new Promise(r => setTimeout(r, 1000)); continue;
+    }finally{ clearTimeout(tm); if(signal) signal.removeEventListener("abort", stop); }
+    if(res.ok || i || ![500, 502, 503, 504, 546].includes(res.status) || Date.now() - t1 > 8000) break;
     console.warn("IA: HTTP", res.status, await res.clone().text().catch(()=>""));
     await new Promise(r => setTimeout(r, 1500));
   }
@@ -336,10 +342,18 @@ async function SAMPLER(prompt, o){
   TRACK.track("ia", (typeof T !== "undefined" && T && T.id) || null, {kind: o.onText ? "charla" : o.images && o.images.length ? "con_imagenes" : "armar"});
   const res = await aiFetch(body, o.signal); showQuota();
   if(!o.onText){ const j = await res.json(); if(j.limit) LAST_LIMIT = j.limit; if(typeof j.left === "number") LAST_LEFT = j.left; showQuota(); return {text: j.text || ""}; }
-  const rd = res.body.getReader(), dec = new TextDecoder(); let text = "";
+  const rd = res.body.getReader(), dec = new TextDecoder(); let text = "", idle = false, it = 0;
+  // si la respuesta se queda quieta 40 s, se corta y se conserva lo que ya llegó
+  const arm = () => { clearTimeout(it); it = setTimeout(() => { idle = true; try{ rd.cancel(); }catch(e){} }, 40000); };
+  const stop = () => { try{ rd.cancel(); }catch(e){} };
+  if(o.signal) o.signal.addEventListener("abort", stop, {once:true});
   try{
-    for(;;){ const {done, value} = await rd.read(); if(done) break; text += dec.decode(value, {stream:true}); try{ o.onText({text}); }catch(e){} }
-  }catch(e){ if(e && e.name === "AbortError") throw err("cancelled", {text}); throw err("upstream_error", {text}); }
+    arm();
+    for(;;){ const {done, value} = await rd.read(); if(done) break; arm(); text += dec.decode(value, {stream:true}); try{ o.onText({text}); }catch(e){} }
+  }catch(e){ if(o.signal && o.signal.aborted || e && e.name === "AbortError") throw err("cancelled", {text}); throw err("upstream_error", {text}); }
+  finally{ clearTimeout(it); if(o.signal) o.signal.removeEventListener("abort", stop); }
+  if(o.signal && o.signal.aborted) throw err("cancelled", {text});
+  if(idle && !text){ LAST_AI_ERR = "la IA dejó de responder"; throw err("timeout"); }
   return {text};
 }
 SAMPLER.json = async (prompt, o) => {
