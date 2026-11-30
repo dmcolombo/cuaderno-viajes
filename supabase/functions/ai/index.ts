@@ -59,18 +59,39 @@ async function onRequestPost({ request, env }) {
   const plan = [];
   // La búsqueda de Google gratis solo existe en Gemini 2.5 (500 consultas por día, compartidas entre Flash y Flash-Lite);
   // en Gemini 3 no está en el plan gratuito. Por eso las consultas con búsqueda van a 2.5 y, si se agota, sin búsqueda.
-  // para charlar (texto que va apareciendo) primero Flash-Lite, que empieza a escribir mucho antes; para cambios, Flash
-  const sm = body.stream ? ["gemini-2.5-flash-lite", "gemini-2.5-flash"] : [env.GEMINI_SEARCH_MODEL || "gemini-2.5-flash", "gemini-2.5-flash-lite"];
-  if (body.search) for (const m of sm) plan.push([m, true]);
-  for (const m of models) plan.push([m, false]);
+  // Para charlar (texto que va apareciendo) todo va primero a 2.5 Flash-Lite sin «pensar», que empieza a escribir en pocos
+  // segundos; los modelos «latest» (Gemini 3) piensan antes de responder y quedan como última reserva.
+  if (body.stream) {
+    if (body.search) plan.push(["gemini-2.5-flash-lite", true], ["gemini-2.5-flash", true]);
+    plan.push(["gemini-2.5-flash-lite", false], ...models.map(m => [m, false]));
+  } else {
+    if (body.search) plan.push([env.GEMINI_SEARCH_MODEL || "gemini-2.5-flash", true], ["gemini-2.5-flash-lite", true]);
+    for (const m of models) plan.push([m, false]);
+  }
+  // Tiempo máximo para que Gemini empiece a responder en cada intento: si se cuelga, se pasa al siguiente
+  // en vez de dejar a la persona esperando hasta que se corte la conexión.
+  const deadline = t0 + (body.stream ? 55000 : 110000);
+  const wait = search => body.stream ? (search ? 20000 : 15000) : (search ? 45000 : 60000);
   let res = null, lastStatus = 0, lastText = "", searched = false;
-  for (const [m, search] of plan) {
+  outer: for (const [m, search] of plan) {
     for (let attempt = 0; attempt < 2; attempt++) {
+      const left = deadline - Date.now();
+      if (left < 3000) break outer;
       const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(m) + ":" + (body.stream ? "streamGenerateContent?alt=sse" : "generateContent");
-      res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body: JSON.stringify(mk(m, search)) });
+      const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), Math.min(wait(search), left));
+      try {
+        res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body: JSON.stringify(mk(m, search)), signal: ctl.signal });
+      } catch (e) {
+        // se agotó el tiempo o falló la red: probar el siguiente modelo
+        res = null; lastStatus = 504; lastText = ctl.signal.aborted ? "tardó demasiado (" + m + ")" : String(e && e.message || e).slice(0, 200);
+        console.warn("Gemini", m, search ? "con búsqueda" : "", lastText);
+        clearTimeout(tm); break;
+      }
+      clearTimeout(tm);
       if (res.ok) break;
-      lastStatus = res.status; lastText = (await res.text()).slice(0, 400); res = null;
-      if (lastStatus === 503 || lastStatus === 500) { await new Promise(r => setTimeout(r, 1500)); continue; }
+      lastStatus = res.status; lastText = (await res.text().catch(() => "")).slice(0, 400); res = null;
+      console.warn("Gemini", m, search ? "con búsqueda" : "", lastStatus, lastText.slice(0, 200));
+      if ((lastStatus === 503 || lastStatus === 500) && attempt === 0) { await new Promise(r => setTimeout(r, 800)); continue; }
       break; // 429, 404, 400: probar sin búsqueda o con el modelo de reserva
     }
     if (res) { searched = search; break; }
@@ -81,6 +102,7 @@ async function onRequestPost({ request, env }) {
   if (!res) {
     if (lastStatus === 429) return json(429, { code: "rate_limited", left, limit: lim, message: "Gemini está al límite de consultas por minuto o por día." });
     if (lastStatus === 400 && /image|inline/i.test(lastText)) return json(400, { code: "image_rejected" });
+    if (lastStatus === 504) return json(504, { code: "timeout", left, limit: lim, message: "Gemini tardó demasiado en responder." });
     return json(502, { code: "upstream_error", message: "Gemini respondió " + lastStatus + ": " + lastText });
   }
 
@@ -128,7 +150,11 @@ const onRequest = () => json(405, { code: "method_not_allowed" });
 Deno.serve(async (req) => {
   const env = Deno.env.toObject();
   if (req.method === "OPTIONS") return onRequestOptions();
-  if (req.method === "POST") return onRequestPost({ request: req, env });
+  if (req.method === "POST") {
+    // cualquier error inesperado vuelve con CORS: si no, el navegador solo ve «sin conexión con la IA»
+    try { return await onRequestPost({ request: req, env }); }
+    catch (e) { console.error("ai:", e); return json(502, { code: "upstream_error", message: "Error en la función: " + String(e && e.message || e).slice(0, 200) }); }
+  }
   if (req.method === "GET") return onRequestGet({ env });
   return onRequest();
 });
