@@ -56,7 +56,7 @@ La app registra en `app_events` qué se abre y qué se usa (sin contenido de los
 ## Publicar en Vercel
 
 1. vercel.com → Add New → Project → importar este repositorio. Vercel lee `vercel.json` (sin compilar, carpeta `public`). Cada merge a `main` se publica solo.
-2. Anotar la dirección (por ejemplo `https://cuaderno-viajes.vercel.app`) y ponerla:
+2. Anotar la dirección (hoy `https://cuadernodeviajes.vercel.app`) y ponerla:
    - en `APP_URL` del primer `<script>` de `public/index.html` y de `public/admin.html`: desde ahí GitHub Pages y Cloudflare redirigen a Vercel;
    - en Supabase → Authentication → URL Configuration: *Site URL* y *Redirect URLs* (`https://….vercel.app/**`);
    - en Supabase → Edge Functions → Secrets: `APP_URL` (para los links de los emails de invitación).
