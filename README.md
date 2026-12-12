@@ -6,9 +6,10 @@ Todo funciona con planes gratuitos:
 
 | Pieza | Servicio | Qué hace |
 |---|---|---|
-| Web | Cloudflare Pages | Sirve `public/` y la función `functions/api/ai.js` |
+| Web | Vercel (plan Hobby, gratis) | Sirve `public/` tal cual (sin compilar). GitHub Pages queda como copia y redirige a Vercel |
 | Cuentas y datos | Supabase | Login, base de datos con permisos por viaje, fotos (Storage) |
-| IA | Google Gemini (plan gratis) | Itinerarios, «Preguntar», «Pedir cambios», tareas |
+| IA | Google Gemini (plan gratis) | Itinerarios, «Pedir cambios», tareas, y «Preguntar» si Claude no está activo |
+| IA (opcional, pago por uso) | Claude (Anthropic) | «Preguntar» con búsqueda web, con cupos diarios |
 | Mapas | OpenStreetMap | Teselas del mapa |
 
 ## Puesta en marcha
@@ -51,3 +52,20 @@ Los datos salen de la función `admin_stats()` de Supabase, que solo responde a 
 4. Ejecutar `supabase/2026-11-29-admins-dueno.sql`: la primera cuenta administradora pasa a ser **dueño**. Solo el dueño ve la sección «Administradores» del panel y puede dar o quitar acceso (`admin_grant`, `admin_revoke`); los demás administradores solo miran.
 
 La app registra en `app_events` qué se abre y qué se usa (sin contenido de los viajes), con `log_events()`. Se borra solo lo de más de un año.
+
+## Publicar en Vercel
+
+1. vercel.com → Add New → Project → importar este repositorio. Vercel lee `vercel.json` (sin compilar, carpeta `public`). Cada merge a `main` se publica solo.
+2. Anotar la dirección (hoy `https://cuadernodeviajes.vercel.app`) y ponerla:
+   - en `APP_URL` del primer `<script>` de `public/index.html` y de `public/admin.html`: desde ahí GitHub Pages y Cloudflare redirigen a Vercel;
+   - en Supabase → Authentication → URL Configuration: *Site URL* y *Redirect URLs* (`https://….vercel.app/**`);
+   - en Supabase → Edge Functions → Secrets: `APP_URL` (para los links de los emails de invitación).
+
+## Claude en «Preguntar» (opcional, pago por uso)
+
+1. Ejecutar `supabase/2026-12-12-claude.sql` en el SQL Editor (cupos de Claude).
+2. console.anthropic.com → API keys → crear una clave; en Settings → Limits poner un límite de gasto mensual.
+3. Supabase → Edge Functions → Secrets: `ANTHROPIC_API_KEY`. Opcionales: `CLAUDE_MODEL` (por defecto `claude-opus-5-5`; más baratos `claude-sonnet-5-5`, `claude-haiku-5-5`), `CLAUDE_DAILY_LIMIT` (por persona y día, 20), `CLAUDE_APP_LIMIT` (toda la app por día, 100), `CLAUDE_SOLO_ADMINS` (`1` = solo administradores), `CLAUDE_SEARCHES` (búsquedas por pregunta, 3).
+4. Volver a desplegar `smooth-worker` con el contenido de `supabase/functions/ai/index.ts`.
+
+Sin la clave, pasado el cupo o si Claude falla, «Preguntar» responde Gemini como antes.
