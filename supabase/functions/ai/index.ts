@@ -68,7 +68,7 @@ async function askClaude(prompt, env, extraHeaders) {
   // se espera el primer evento: si Claude falla (clave, saldo, saturado), se pasa a Gemini sin que la persona note nada
   let first: any;
   try {
-    first = await Promise.race([it.next(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 25_000))]);
+    first = await Promise.race([it.next(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 15_000))]);
   } catch (e: any) {
     console.warn("Claude no respondió:", e && (e.status || ""), String(e && e.message || e).slice(0, 300));
     try { stream.abort(); } catch (_) {}
