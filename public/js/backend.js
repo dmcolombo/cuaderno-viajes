@@ -298,7 +298,7 @@ async function aiFetch(body, signal){
     await new Promise(r => setTimeout(r, 1500));
   }
   const hl = res.headers.get("x-ai-limit"), hr = res.headers.get("x-ai-left");
-  if(res.headers.get("x-ai-ms")) console.info("IA: Gemini empezó a responder en", res.headers.get("x-ai-ms"), "ms", res.headers.get("x-ai-searched") === "1" ? "(con búsqueda)" : "");
+  if(res.headers.get("x-ai-ms")) console.info("IA:", res.headers.get("x-ai-model") || "Gemini", "empezó a responder en", res.headers.get("x-ai-ms"), "ms", res.headers.get("x-ai-searched") === "1" ? "(con búsqueda)" : "");
   if(hl) LAST_LIMIT = +hl; if(hr != null && hr !== "") LAST_LEFT = +hr;
   if(!res.ok){
     let j = {}; try{ j = await res.json(); }catch(e){}
@@ -332,7 +332,7 @@ function parseJSON(t){
 // SAMPLER(prompt, {onText, signal, images}) → {text}; SAMPLER.json(prompt, opts) → objeto
 async function SAMPLER(prompt, o){
   o = o || {};
-  const body = {prompt:String(prompt), images: await packImages(o.images), stream: !!o.onText, tier: o.modelTier || "default", search: !!o.search};
+  const body = {prompt:String(prompt), images: await packImages(o.images), stream: !!o.onText, tier: o.modelTier || "default", search: !!o.search, claude: !!o.claude};
   TRACK.track("ia", (typeof T !== "undefined" && T && T.id) || null, {kind: o.onText ? "charla" : o.images && o.images.length ? "con_imagenes" : "armar"});
   const res = await aiFetch(body, o.signal); showQuota();
   if(!o.onText){ const j = await res.json(); if(j.limit) LAST_LIMIT = j.limit; if(typeof j.left === "number") LAST_LEFT = j.left; showQuota(); return {text: j.text || ""}; }

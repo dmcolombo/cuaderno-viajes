@@ -9,12 +9,101 @@
 //   AI_DAILY_LIMIT   (opcional) consultas por usuario y día, por defecto 100
 //   GEMINI_SEARCH_MODEL (opcional) modelo para las consultas con búsqueda, por defecto "gemini-2.5-flash"
 // Con {search:true} la consulta usa la búsqueda de Google de Gemini; si esa cuota se agotó, responde sin buscar.
+//
+// Claude (pago por uso, opcional): con {claude:true, stream:true} («Preguntar») responde Claude con búsqueda web.
+//   ANTHROPIC_API_KEY   (secreta) clave de console.anthropic.com. Sin ella todo sigue con Gemini.
+//   CLAUDE_MODEL        (opcional) por defecto "claude-opus-5-5"; más barato: "claude-sonnet-5-5" o "claude-haiku-5-5"
+//   CLAUDE_DAILY_LIMIT  (opcional) consultas a Claude por persona y día, por defecto 20
+//   CLAUDE_APP_LIMIT    (opcional) consultas a Claude de toda la app por día, por defecto 100
+//   CLAUDE_SOLO_ADMINS  (opcional) "1" = solo las cuentas administradoras usan Claude; el resto, Gemini
+//   CLAUDE_SEARCHES     (opcional) búsquedas web máximas por pregunta, por defecto 3
+// Si Claude no está configurado, se pasó de cupo o falla antes de empezar a escribir, responde Gemini como siempre.
+// Requiere ejecutar supabase/2026-12-12-claude.sql (función claude_take).
+import Anthropic from "npm:@anthropic-ai/sdk@^1.20.0";
 // Datos públicos del proyecto (Supabase los da solos a sus funciones).
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "https://nhqabidskjqutswucpiy.supabase.co";
 const SUPABASE_KEY = Deno.env.get("SUPABASE_ANON_KEY") || "sb_publishable__J2_s6O3YV1HmvHJ8Gc3XA_dKaRMv31";
 
-const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, apikey, content-type, x-client-info", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-expose-headers": "x-ai-left, x-ai-limit, x-ai-searched, x-ai-ms", vary: "origin" };
+const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, apikey, content-type, x-client-info", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-expose-headers": "x-ai-left, x-ai-limit, x-ai-searched, x-ai-ms, x-ai-model", vary: "origin" };
 const json = (status, obj) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json; charset=utf-8", ...CORS } });
+
+// ---------- Claude ----------
+const int = (v, d) => Math.max(0, parseInt(v ?? "", 10) || 0) || d;
+// descuenta una consulta del cupo de Claude; null = no se puede usar Claude ahora (se responde con Gemini)
+async function claudeTake(auth, env) {
+  try {
+    const q = await fetch(SUPABASE_URL + "/rest/v1/rpc/claude_take", {
+      method: "POST",
+      headers: { apikey: SUPABASE_KEY, authorization: auth, "content-type": "application/json" },
+      body: JSON.stringify({ lim: int(env.CLAUDE_DAILY_LIMIT, 20), app_lim: int(env.CLAUDE_APP_LIMIT, 100), solo_admins: env.CLAUDE_SOLO_ADMINS === "1" })
+    });
+    if (!q.ok) { console.warn("claude_take", q.status, (await q.text()).slice(0, 200)); return null; }
+    const left = await q.json();
+    return typeof left === "number" && left >= 0 ? left : null;
+  } catch (e) { console.warn("claude_take", e); return null; }
+}
+
+// Respuesta de Claude en texto plano que va apareciendo, o null si falló antes de escribir nada.
+async function askClaude(prompt, env, extraHeaders) {
+  const model = env.CLAUDE_MODEL || "claude-opus-5-5";
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: 90_000 });
+  // los datos del viaje se repiten igual en cada pregunta: se guardan en caché unos minutos (las siguientes preguntas cuestan ~10 %)
+  const cut = prompt.indexOf("=== Fin de los datos ===");
+  const content = cut > 0
+    ? [{ type: "text", text: prompt.slice(0, cut + 24), cache_control: { type: "ephemeral" } }, { type: "text", text: prompt.slice(cut + 24) }]
+    : [{ type: "text", text: prompt }];
+  const messages: any[] = [{ role: "user", content }];
+  const params = (msgs: any[]) => ({
+    model,
+    max_tokens: 16000,
+    output_config: { effort: "low" as const },   // charla: respuestas cortas y rápidas
+    tools: [{ type: "web_search_20260318" as const, name: "web_search" as const, max_uses: int(env.CLAUDE_SEARCHES, 3) }],
+    // si Claude declina por sus filtros de seguridad, la API reintenta sola con otro modelo
+    ...(/haiku/.test(model) ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
+    messages: msgs
+  });
+  const t0 = Date.now();
+  let stream = client.beta.messages.stream(params(messages));
+  const it = stream[Symbol.asyncIterator]();
+  // se espera el primer evento: si Claude falla (clave, saldo, saturado), se pasa a Gemini sin que la persona note nada
+  let first: any;
+  try {
+    first = await Promise.race([it.next(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 25_000))]);
+  } catch (e: any) {
+    console.warn("Claude no respondió:", e && (e.status || ""), String(e && e.message || e).slice(0, 300));
+    try { stream.abort(); } catch (_) {}
+    return null;
+  }
+  const { readable, writable } = new TransformStream();
+  (async () => {
+    const w = writable.getWriter(), enc = new TextEncoder();
+    const srcs = new Map(); let searches = 0, wrote = false;
+    const onEvent = async (ev) => {
+      if (ev.type === "content_block_delta" && ev.delta.type === "text_delta" && ev.delta.text) { wrote = true; await w.write(enc.encode(ev.delta.text)); }
+    };
+    try {
+      let msgs = messages;
+      for (let round = 0; round < 3; round++) {
+        if (round === 0) { if (!first.done) await onEvent(first.value); for (;;) { const r = await it.next(); if (r.done) break; await onEvent(r.value); } }
+        else { stream = client.beta.messages.stream(params(msgs)); for await (const ev of stream) await onEvent(ev); }
+        const fin = await stream.finalMessage();
+        searches += (fin.usage && fin.usage.server_tool_use && fin.usage.server_tool_use.web_search_requests) || 0;
+        for (const b of fin.content) if (b.type === "text" && Array.isArray(b.citations)) for (const c of b.citations) if (c.type === "web_search_result_location" && c.url && srcs.size < 5) srcs.set(c.url, (c.title || "").trim());
+        console.info("Claude", fin.model, fin.stop_reason, JSON.stringify(fin.usage), (Date.now() - t0) + " ms");
+        if (fin.stop_reason === "refusal" && !wrote) await w.write(enc.encode("No puedo responder esa pregunta."));
+        // una búsqueda larga puede pausar el turno: se le devuelve para que siga
+        if (fin.stop_reason !== "pause_turn") break;
+        msgs = [...messages, { role: "assistant", content: fin.content }];
+      }
+      const names = [...srcs.values()].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
+      if (names.length) await w.write(enc.encode("\n\nFuentes: " + names.join(" · ")));
+    } catch (e: any) {
+      console.warn("Claude se cortó:", String(e && e.message || e).slice(0, 300));
+    }
+    try { await w.close(); } catch (_) {}
+  })();
+  return new Response(readable, { headers: { ...CORS, "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", ...extraHeaders, "x-ai-model": "Claude " + model, "x-ai-ms": String(Date.now() - t0) } });
+}
 
 async function onRequestPost({ request, env }) {
   if (!env.GEMINI_API_KEY) return json(503, { code: "capability_disabled", message: "Falta GEMINI_API_KEY en Cloudflare." });
@@ -45,6 +134,17 @@ async function onRequestPost({ request, env }) {
   // sesión inválida o sin cupo: se sabe enseguida y no se llama a Gemini
   const early = await Promise.race([quota, new Promise(r => setTimeout(() => r(null), 400))]);
   if (early && early.err) return early.err;
+
+  // «Preguntar» con Claude, si está configurado y queda cupo; si no, Gemini como siempre
+  if (body.claude && body.stream && env.ANTHROPIC_API_KEY && !images.length) {
+    const cl = await claudeTake(auth, env);
+    if (cl !== null) {
+      const qr = await quota;
+      if (qr.err) return qr.err;
+      const out = await askClaude(prompt, env, { "x-ai-left": String(qr.left), "x-ai-limit": String(lim), "x-ai-searched": "0" });
+      if (out) return out;
+    }
+  }
 
   const contents = [{ role: "user", parts: [{ text: prompt }, ...images.map(i => ({ inline_data: { mime_type: i.mime, data: i.data } }))] }];
   // Gemini 2.5 «piensa» antes de responder y eso tarda varios segundos: para charlar no piensa, para cambios piensa poco
@@ -117,7 +217,7 @@ async function onRequestPost({ request, env }) {
 }
 
 // cupo diario configurado (para mostrarlo en la app)
-const onRequestGet = ({ env }) => json(200, { limit: Math.max(1, parseInt(env.AI_DAILY_LIMIT || "100", 10) || 100), search: !!env.GEMINI_API_KEY });
+const onRequestGet = ({ env }) => json(200, { limit: Math.max(1, parseInt(env.AI_DAILY_LIMIT || "100", 10) || 100), search: !!env.GEMINI_API_KEY, claude: !!env.ANTHROPIC_API_KEY });
 
 // copia de respaldo en GitHub Pages: permiso del navegador para llamar acá
 const onRequestOptions = () => new Response(null, { status: 204, headers: CORS });
