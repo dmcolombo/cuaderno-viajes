@@ -165,14 +165,18 @@ async function onRequestPost({ request, env }) {
     if (body.search) plan.push(["gemini-2.5-flash-lite", true], ["gemini-2.5-flash", true]);
     plan.push(["gemini-2.5-flash-lite", false], ...models.map(m => [m, false]));
   } else {
-    if (body.search) plan.push([env.GEMINI_SEARCH_MODEL || "gemini-2.5-flash", true], ["gemini-2.5-flash-lite", true]);
-    for (const m of models) plan.push([m, false]);
+    // «Pedir cambios» y demás pedidos en JSON: con búsqueda en 2.5 Flash; si tarda, 2.5 Flash sin búsqueda (rápido y en JSON);
+    // los «latest» (Gemini 3) piensan mucho y quedan al final
+    if (body.search) plan.push([env.GEMINI_SEARCH_MODEL || "gemini-2.5-flash", true]);
+    plan.push(["gemini-2.5-flash", false], ...models.map(m => [m, false]));
   }
   // Tiempo máximo para que Gemini empiece a responder en cada intento: si se cuelga, se pasa al siguiente
   // en vez de dejar a la persona esperando hasta que se corte la conexión.
-  const deadline = t0 + (body.stream ? 55000 : 110000);
-  const wait = search => body.stream ? (search ? 20000 : 15000) : (search ? 45000 : 60000);
-  let res = null, lastStatus = 0, lastText = "", searched = false;
+  // Sin streaming el tiempo cuenta hasta tener la respuesta entera (no solo hasta que Gemini empieza), y el total
+  // queda por debajo del tope de 75 s del navegador para que la app muestre un aviso en vez de quedarse girando.
+  const deadline = t0 + (body.stream ? 55000 : 65000);
+  const wait = search => body.stream ? (search ? 20000 : 15000) : (search ? 30000 : 30000);
+  let res = null, lastStatus = 0, lastText = "", searched = false, full = null;
   outer: for (const [m, search] of plan) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const left = deadline - Date.now();
@@ -181,6 +185,8 @@ async function onRequestPost({ request, env }) {
       const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), Math.min(wait(search), left));
       try {
         res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body: JSON.stringify(mk(m, search)), signal: ctl.signal });
+        // sin streaming, la respuesta entera también tiene que llegar antes del tope de este intento
+        if (res.ok && !body.stream) full = await res.json();
       } catch (e) {
         // se agotó el tiempo o falló la red: probar el siguiente modelo
         res = null; lastStatus = 504; lastText = ctl.signal.aborted ? "tardó demasiado (" + m + ")" : String(e && e.message || e).slice(0, 200);
@@ -212,7 +218,7 @@ async function onRequestPost({ request, env }) {
   const srcText = () => srcs.size && !body.json ? "\n\nFuentes: " + [...srcs.values()].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" · ") : "";
   const pick = j => ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).filter(p => !p.thought).map(p => p.text || "").join("");
   if (!body.stream) {
-    const j = await res.json(); grab(j);
+    const j = full || await res.json(); grab(j);
     return json(200, { text: pick(j) + srcText(), left, limit: lim, searched });
   }
   // streaming: paso de SSE de Gemini a texto plano
