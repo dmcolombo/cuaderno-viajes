@@ -359,13 +359,21 @@ async function SAMPLER(prompt, o){
 SAMPLER.json = async (prompt, o) => {
   o = o || {};
   const body = {prompt:String(prompt), images: await packImages(o.images), json:true, tier: o.modelTier || "default", search: !!o.search};
+  // tope total de 90 s (respuesta entera y reintento incluidos): pasado eso, aviso claro en vez de quedarse pensando
+  const ctl = new AbortController(), t0 = Date.now(); let late = false;
+  const tm = setTimeout(() => { late = true; ctl.abort(); }, 90000);
+  const stop = () => ctl.abort(); if(o.signal){ if(o.signal.aborted) throw err("cancelled"); o.signal.addEventListener("abort", stop, {once:true}); }
+  try{
   for(let i = 0; i < 2; i++){
-    const res = await aiFetch(body, o.signal);
-    const j = await res.json();
+    if(i && Date.now() - t0 > 45000) throw err("invalid_json"); // no repetir si ya se esperó mucho
+    let res, j;
+    try{ res = await aiFetch(body, ctl.signal); j = await res.json(); }
+    catch(e){ if(late){ LAST_AI_ERR = "la IA tardó más de 90 s"; throw err("timeout"); } if(e && e.name === "AbortError") throw err("cancelled"); throw e; }
     if(j.limit) LAST_LIMIT = j.limit; if(typeof j.left === "number") LAST_LEFT = j.left; showQuota();
     SAMPLER.lastSearched = !!j.searched; // si la respuesta salió de una búsqueda en Google
     try{ return parseJSON(j.text); }catch(e){ if(i) throw e; }
   }
+  }finally{ clearTimeout(tm); if(o.signal) o.signal.removeEventListener("abort", stop); }
 };
 SAMPLER.limits = async () => ({images:{maxCount:6}});
 
